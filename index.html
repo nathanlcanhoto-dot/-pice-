@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ÁPICE · Plataforma de Alta Performance</title>
+    <meta name="description" content="Aplicativo de alta performance, rotina, finanças, metas e treinos." />
+    <meta name="theme-color" content="#081426" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  </head>
+  <body class="bg-[#081426] text-[#EAF1FF] selection:bg-[#438DFF] selection:text-[#EAF1FF]">
+    <div
+      id="apice-splash"
+      style="position:fixed;inset:0;z-index:9999;background:radial-gradient(circle at 50% 42%,#102548 0%,#081426 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;transition:opacity 0.35s ease,visibility 0.35s ease;"
+    >
+      <img
+        src="/apice-logo-full.png"
+        alt="ÁPICE"
+        style="width:176px;max-width:48vw;height:auto;object-fit:contain;filter:drop-shadow(0 8px 28px rgba(67,141,255,0.35));"
+      />
+      <div style="width:120px;height:3px;border-radius:9999px;background:#12315B;overflow:hidden;">
+        <div
+          style="width:55%;height:100%;border-radius:9999px;background:#438DFF;animation:apiceSplashPulse 0.9s ease-in-out infinite alternate;"
+        ></div>
+      </div>
+      <style>
+        @keyframes apiceSplashPulse {
+          0% { transform: translateX(-30%); opacity: 0.7; }
+          100% { transform: translateX(110%); opacity: 1; }
+        }
+      </style>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
