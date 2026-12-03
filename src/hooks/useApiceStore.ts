@@ -12,6 +12,7 @@ import {
   ApiceStorageRoot,
   ApiceUserData,
   AttributeKey,
+  BossHitAnimationData,
   CharacterClass,
   ClassProgressSummary,
   CreditCard,
@@ -24,11 +25,14 @@ import {
   MealType,
   PersonalRecord,
   RecordComparisonMode,
+  RecordUnlockPopupData,
   RecordUnit,
   TaskItem,
   Transaction,
   UserProfile,
   Workout,
+  WorkoutExerciseEntry,
+  WorkoutIntensity,
   WorkoutRecordCategory,
   XpEvent,
 } from '../types/apice';
@@ -84,6 +88,7 @@ import {
   deletePhotoBlob,
   savePhotoBlob,
 } from '../utils/photoVault';
+import { playBossAttackHit } from '../utils/feedbackEffects';
 
 const STORAGE_KEY = 'apice_platform_store_v1';
 const CLASS_STORAGE_KEY = 'apice_selected_class_v1';
@@ -392,6 +397,26 @@ function migrateUserIfNeeded(user: ApiceUserData): ApiceUserData {
       characterClass: safeClass,
     },
   };
+
+  if (nextUser.weeklyBoss && nextUser.weeklyBoss.baseHp < 2000) {
+    const defaultHp =
+      nextUser.weeklyBoss.bossId === 'preguica'
+        ? 3000
+        : nextUser.weeklyBoss.bossId === 'procrastinacao'
+        ? 3100
+        : nextUser.weeklyBoss.bossId === 'ansiedade'
+        ? 3200
+        : 3500;
+    const penalty = nextUser.weeklyBoss.hpPenalty ?? 0;
+    nextUser = {
+      ...nextUser,
+      weeklyBoss: {
+        ...nextUser.weeklyBoss,
+        baseHp: defaultHp,
+        maxHp: defaultHp + penalty,
+      },
+    };
+  }
 
   nextUser = reconcileFinancesAndGoals(nextUser);
 
@@ -856,6 +881,13 @@ export function useApiceStore() {
   const [unlockQueue, setUnlockQueue] = useState<Achievement[]>([]);
   const [levelUpQueue, setLevelUpQueue] = useState<LevelUpCelebration[]>([]);
   const [routineMasterUnlockedAt, setRoutineMasterUnlockedAt] = useState<number>(0);
+  const [bossHit, setBossHit] = useState<BossHitAnimationData | null>(null);
+  const [critFlashAt, setCritFlashAt] = useState<number>(0);
+  const [recordUnlockPopup, setRecordUnlockPopup] = useState<RecordUnlockPopupData | null>(null);
+
+  const dismissRecordUnlockPopup = useCallback(() => {
+    setRecordUnlockPopup(null);
+  }, []);
   const hasAttemptedRecoveryRef = useRef(false);
   const isMigratingPhotosRef = useRef(false);
 
@@ -2026,6 +2058,235 @@ export function useApiceStore() {
     [notify, updateActiveUser]
   );
 
+  const logQuickWorkout = useCallback(
+    (input: {
+      category: WorkoutRecordCategory;
+      durationMinutes: number;
+      intensity: WorkoutIntensity;
+      distanceKm?: number;
+      roundsCount?: number;
+      date?: string;
+      notes?: string;
+    }) => {
+      const today = input.date || getTodayISO();
+      const wkId = `wk-q-${Date.now()}`;
+      const xp = 50;
+      const coins = 20;
+      const bossDmg = 30;
+      const type = mapCategoryToWorkoutType(input.category, input.category);
+      const title = `${input.category} - ${input.durationMinutes} min - ${input.intensity}`;
+
+      playBossAttackHit();
+      setBossHit({
+        id: `hit-${Date.now()}`,
+        amount: bossDmg,
+        isCrit: false,
+        label: `-${bossDmg} HP`,
+        timestamp: Date.now(),
+      });
+
+      updateActiveUser((user) => {
+        const kcal = calculateWorkoutCalories(
+          type,
+          input.durationMinutes,
+          input.intensity,
+          user.profile.weightKg
+        );
+        const newWk: Workout = {
+          id: wkId,
+          type,
+          date: today,
+          durationMinutes: input.durationMinutes,
+          intensity: input.intensity,
+          notes: input.notes?.trim() || title,
+          xpEarned: xp,
+          calories: kcal,
+          mode: 'rapido',
+          coinsEarned: coins,
+          bossDamage: bossDmg,
+          distanceKm: input.distanceKm,
+          roundsCount: input.roundsCount,
+        };
+        const granted = grantXpAtomic(
+          {
+            ...user,
+            coins: (user.coins ?? 0) + coins,
+            workouts: [newWk, ...user.workouts],
+          },
+          `workout:${wkId}`,
+          `Treino Rápido: ${title}`,
+          'Força',
+          xp,
+          today
+        );
+        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(today);
+        return {
+          ...granted,
+          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
+            sourceKey: `workout:${wkId}`,
+            date: today,
+            amount: bossDmg,
+            label: `Treino Rápido: ${input.category}`,
+          }),
+        };
+      }, { entityType: 'workout', entityId: wkId, action: 'upsert' });
+
+      notify(`⚡ Treino Rápido registrado! +${xp} XP, +${coins} moedas, Boss -${bossDmg} HP`);
+    },
+    [updateActiveUser, notify]
+  );
+
+  const logDetailedWorkout = useCallback(
+    (input: {
+      category: WorkoutRecordCategory;
+      activityName?: string;
+      durationMinutes: number;
+      intensity?: WorkoutIntensity;
+      exercises?: { name: string; weightKg: number; sets: number; reps: number }[];
+      distanceKm?: number;
+      paceLabel?: string;
+      roundsCount?: number;
+      fightType?: string;
+      roundDurationMin?: number;
+      countForRecords?: boolean;
+      date?: string;
+      notes?: string;
+    }) => {
+      const today = input.date || getTodayISO();
+      const wkId = `wk-d-${Date.now()}`;
+      const exCount = input.exercises?.length ?? 0;
+      const isMusculacao = input.category === 'Musculação';
+      const xp = isMusculacao ? 100 + Math.max(0, exCount - 1) * 20 : 120;
+      const coins = 50;
+      const bossDmg = isMusculacao ? 80 + Math.max(0, exCount - 1) * 20 : 80;
+      const cleanActivity =
+        input.activityName?.trim() ||
+        (isMusculacao ? `${exCount} exercícios` : input.category);
+      const type = mapCategoryToWorkoutType(input.category, cleanActivity);
+      const intensity = input.intensity || 'Alta';
+
+      playBossAttackHit();
+      setBossHit({
+        id: `hit-${Date.now()}`,
+        amount: bossDmg,
+        isCrit: false,
+        label: `-${bossDmg} HP`,
+        timestamp: Date.now(),
+      });
+
+      let newPrTriggered: RecordUnlockPopupData | null = null;
+      let extraXp = 0;
+
+      updateActiveUser((user) => {
+        let nextRecords = [...user.personalRecords];
+        const exercisesWithPr: WorkoutExerciseEntry[] = (input.exercises ?? []).map((ex) => {
+          const targetKey = normalizeActivityKey(input.category, ex.name);
+          const existingPr = nextRecords.find(
+            (pr) =>
+              normalizeActivityKey(inferRecordCategory(pr), pr.exercise) === targetKey ||
+              pr.exercise.trim().toLowerCase() === ex.name.trim().toLowerCase()
+          );
+          const isBetter =
+            input.countForRecords !== false &&
+            isBetterRecordValue(ex.weightKg, 'kg', 'max', existingPr);
+          if (isBetter) {
+            extraXp += 50;
+            const prId = existingPr
+              ? existingPr.id
+              : `pr-${Date.now()}-${Math.random().toString(36).slice(2, 4)}`;
+            const newPr: PersonalRecord = {
+              id: prId,
+              exercise: ex.name,
+              value: `${ex.weightKg} kg`,
+              date: today,
+              category: input.category,
+              unit: 'kg',
+              numericValue: ex.weightKg,
+              comparisonMode: 'max',
+              workoutId: wkId,
+            };
+            if (existingPr) {
+              nextRecords = nextRecords.map((r) => (r.id === existingPr.id ? newPr : r));
+            } else {
+              nextRecords = [newPr, ...nextRecords];
+            }
+            newPrTriggered = {
+              id: prId,
+              activityName: ex.name,
+              valueLabel: `${ex.weightKg} kg`,
+              xpBonus: 50,
+              beatenCount: 1,
+            };
+          }
+          return { ...ex, isNewRecord: isBetter };
+        });
+
+        const totalXp = xp + extraXp;
+        const kcal = calculateWorkoutCalories(
+          type,
+          input.durationMinutes,
+          intensity,
+          user.profile.weightKg
+        );
+
+        const newWorkout: Workout = {
+          id: wkId,
+          type,
+          date: today,
+          durationMinutes: input.durationMinutes,
+          intensity,
+          notes: input.notes?.trim() || `${cleanActivity} · ${input.durationMinutes} min`,
+          xpEarned: totalXp,
+          calories: kcal,
+          mode: 'detalhado',
+          exercises: exercisesWithPr,
+          coinsEarned: coins,
+          bossDamage: bossDmg,
+          distanceKm: input.distanceKm,
+          paceLabel: input.paceLabel,
+          roundsCount: input.roundsCount,
+          fightType: input.fightType,
+          roundDurationMin: input.roundDurationMin,
+        };
+
+        const granted = grantXpAtomic(
+          {
+            ...user,
+            coins: (user.coins ?? 0) + coins,
+            workouts: [newWorkout, ...user.workouts],
+            personalRecords: nextRecords,
+          },
+          `workout:${wkId}`,
+          `Treino Detalhado: ${cleanActivity}`,
+          'Força',
+          totalXp,
+          today
+        );
+
+        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(today);
+        return {
+          ...granted,
+          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
+            sourceKey: `workout:${wkId}`,
+            date: today,
+            amount: bossDmg,
+            label: `Treino Detalhado: ${cleanActivity}`,
+          }),
+        };
+      }, { entityType: 'workout', entityId: wkId, action: 'upsert' });
+
+      if (newPrTriggered) {
+        setRecordUnlockPopup(newPrTriggered);
+      }
+      notify(
+        `📝 Treino Detalhado registrado! +${xp + extraXp} XP, +${coins} moedas, Boss -${bossDmg} HP${
+          extraXp > 0 ? ' · 🏆 Novo PR!' : ''
+        }`
+      );
+    },
+    [updateActiveUser, notify]
+  );
+
   const updatePersonalRecord = useCallback(
     (
       prId: string,
@@ -2918,5 +3179,11 @@ export function useApiceStore() {
     clearDemoData,
     exportBackupJson,
     importBackupJson,
+    bossHit,
+    critFlashAt,
+    recordUnlockPopup,
+    dismissRecordUnlockPopup,
+    logQuickWorkout,
+    logDetailedWorkout,
   };
 }

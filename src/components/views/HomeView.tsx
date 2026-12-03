@@ -12,16 +12,18 @@ import {
   Wallet,
 } from 'lucide-react';
 import { ApiceUserData, NavTab, TaskItem } from '../../types/apice';
-import { isRoutineMasterTask } from '../../data/presets';
+import {
+  getTaskClassBadgeClasses,
+  getTaskOriginClass,
+  isRoutineMasterTask,
+} from '../../data/presets';
 import { playMissionDing } from '../../utils/feedbackEffects';
 import {
   ATTRIBUTE_KEYS,
   calculateWorkoutCalories,
   computeAttributes,
-  computeFinanceSummary,
   computeMaxStreak,
   computeStreak,
-  evaluateAchievements,
   formatBRL,
   getDailyQuote,
   getGreetingByHour,
@@ -30,6 +32,7 @@ import {
   getTodayISO,
 } from '../../utils/rpg';
 import { FireCalendar } from '../common/FireCalendar';
+import { FuturePredictionCard } from '../common/FuturePredictionCard';
 import { StreakWidget } from '../common/StreakWidget';
 import { UserAvatarSkin } from '../common/UserAvatarSkin';
 import { WeeklyBossCard } from '../common/WeeklyBossCard';
@@ -40,6 +43,8 @@ import {
   getEquippedTitleInfo,
   getTitleBadgeClasses,
 } from '../../data/titlesAndSkins';
+import { useAppSettings } from '../../utils/appSettings';
+import { BossHitAnimationData } from '../../types/apice';
 
 const AnimatedNumber: React.FC<{ value: number; resetKey?: string }> = ({
   value,
@@ -89,6 +94,7 @@ const MUSCLE_KEYWORDS: { label: string; pattern: RegExp }[] = [
 
 interface HomeViewProps {
   user: ApiceUserData;
+  bossHit?: BossHitAnimationData | null;
   onToggleTask: (taskId: string, date?: string) => void;
   onDepositToGoal: (goalId: string, amount: number) => void;
   onNavigate: (tab: NavTab) => void;
@@ -102,6 +108,7 @@ interface HomeViewProps {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   user,
+  bossHit,
   onToggleTask,
   onDepositToGoal,
   onNavigate,
@@ -112,6 +119,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenSkinShop,
   onOpenTitles,
 }) => {
+  const settings = useAppSettings();
   const [guardarOpen, setGuardarOpen] = useState(false);
   const [guardarValor, setGuardarValor] = useState('');
   const [poppedTasks, setPoppedTasks] = useState<Record<string, number>>({});
@@ -140,13 +148,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const greeting = getGreetingByHour();
   const quote = getDailyQuote(today);
   const levelInfo = getLevelInfo(user.totalXp);
-  const streak = computeStreak(user.consistencyLog, today);
+  const isNearLevelUp =
+    !levelInfo.isMaxLevel &&
+    (levelInfo.xpRemainingToNextLevel <= levelInfo.xpRequiredForNext * 0.2 ||
+      levelInfo.progressPct >= 80);
   const equippedTitle = getEquippedTitleInfo(user);
   const titleClasses = getTitleBadgeClasses(equippedTitle.color);
   const equippedSkins = getEquippedSkins(user);
   const attributes = useMemo(() => computeAttributes(user), [user]);
-  const achievements = useMemo(() => evaluateAchievements(user), [user]);
-  const unlockedCount = achievements.filter((a) => a.unlocked).length;
 
   // Meta Principal 100% dinâmica vinda de Sonhos/Metas
   const sonhos = useMemo(
@@ -180,18 +189,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     todaysTasks.length > 0
       ? Math.round((completedTodayCount / todaysTasks.length) * 100)
       : 0;
-
-  // Financial summary — Única fonte da verdade (sincronizada com Finanças e Sonhos)
-  const financeSummary = useMemo(() => {
-    const s = computeFinanceSummary(user);
-    return {
-      balance: s.availableBalance,
-      patrimony: s.patrimony,
-      reserved: s.reserved + s.invested,
-      income: s.income,
-      expense: s.expense,
-    };
-  }, [user]);
 
   const maxAttr = Math.max(30, ...Object.values(attributes));
 
@@ -602,135 +599,64 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* 3. Seu Nível + Print para Story */}
-      <section className="rounded-2xl border border-[#438DFF]/35 bg-[#0D1E38] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-xs text-[#8CA8D4]">Seu Nível</div>
-            <div className="font-display text-2xl sm:text-3xl font-extrabold text-[#EAF1FF] font-mono-num flex items-center gap-2">
-              <span>{levelInfo.fullTitle}</span>
-              {user.equippedCosmetics?.hasCrown && (
-                <span title="Coroa LENDA" className="text-xl">👑</span>
-              )}
-            </div>
+      {/* 3. Card de Nível (Clean & Premium) */}
+      <section className="rounded-2xl border border-[#1D3E73]/60 bg-gradient-to-br from-[#0D1E38] to-[#0A172A] p-4 sm:p-5 space-y-3 shadow-[0_4px_20px_rgba(8,20,38,0.4)] relative">
+        {/* Selo Pulsante QUASE LÁ (aparece automaticamente quando faltar 20% ou menos de XP para upar) */}
+        {isNearLevelUp && (
+          <div className="flex items-center justify-center -mt-0.5">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-500/20 via-yellow-400/25 to-amber-500/20 border border-amber-400/80 text-amber-300 font-extrabold text-xs tracking-wide shadow-[0_0_14px_rgba(250,204,21,0.45)] animate-pulse">
+              ⚡ QUASE LÁ! Faltam {levelInfo.xpRemainingToNextLevel} XP pra NV. {levelInfo.level + 1}
+            </span>
+          </div>
+        )}
+
+        {/* Top: Ícone quadrado arredondado à esquerda + Informações à direita */}
+        <div className="flex items-center gap-3.5 sm:gap-4">
+          {/* 1. Ícone grande quadrado arredondado com nível gigante em destaque e borda azul com brilho sutil */}
+          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-[#12315B] to-[#0A1A33] border-2 border-[#438DFF] shadow-[0_0_14px_rgba(67,141,255,0.35)] flex items-center justify-center shrink-0">
+            <span className="font-display text-2xl sm:text-3xl font-black text-[#EAF1FF] font-mono-num leading-none">
+              {levelInfo.level}
+            </span>
           </div>
 
-          <div className="flex items-center gap-6">
-            <div>
-              <div className="text-xs text-[#8CA8D4]">Sequência</div>
-              <div className="inline-flex items-center gap-1.5 font-display text-xl font-bold text-[#82B6FF] font-mono-num">
-                <Flame className="w-5 h-5 text-[#438DFF] animate-flame-sway" />
-                {streak} {streak === 1 ? 'dia' : 'dias'}
-              </div>
+          {/* 2. Lado direito: Linha 1: SÓ Subnível em negrito grande, Linha 2: Subnível - X/10 */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-display text-lg sm:text-xl font-extrabold text-[#EAF1FF] tracking-tight truncate">
+                {levelInfo.sublevelTitle}
+              </span>
+              {user.equippedCosmetics?.hasCrown && (
+                <span title="Coroa LENDA" className="text-base leading-none shrink-0">
+                  👑
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-[#8CA8D4] font-medium mt-0.5">
+              {levelInfo.sublevelTitle} - {levelInfo.sublevelProgress}/10
             </div>
           </div>
         </div>
 
-        <div>
-          <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className="text-[#9BB5DC]">Progresso de XP</span>
-            <span className="font-mono-num text-[#EAF1FF] font-semibold">
-              {levelInfo.currentXpInLevel} / {levelInfo.xpRequiredForNext} XP
-            </span>
-          </div>
-          <div className="h-3 w-full rounded-full bg-[#12315B] overflow-hidden">
+        {/* 3. Uma única barra de XP mais grossa com gradiente azul brilhante e XP em branco na ponta direita */}
+        <div className="flex items-center gap-3 pt-0.5">
+          <div className="h-2.5 flex-1 rounded-full bg-[#12315B] overflow-hidden">
             <motion.div
               animate={{ width: `${levelInfo.progressPct}%` }}
               transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-              className="h-full rounded-full bg-gradient-to-r from-[#438DFF] to-[#82B6FF] xp-shimmer-overlay shadow-[0_0_10px_rgba(67,141,255,0.45)]"
+              className={`h-full rounded-full ${
+                isNearLevelUp
+                  ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 shadow-[0_0_14px_rgba(250,204,21,0.6)] animate-pulse'
+                  : 'bg-gradient-to-r from-[#2563EB] via-[#438DFF] to-[#82B6FF] shadow-[0_0_10px_rgba(67,141,255,0.45)]'
+              }`}
             />
           </div>
-
-          {/* Embaixo da barra de XP: 2 informações + barrinha fina */}
-          <div className="mt-3 pt-3 border-t border-[#1D3E73]/60 space-y-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
-              <span className="text-[#82B6FF] font-semibold font-mono-num">
-                {levelInfo.level >= 250
-                  ? 'Nível Máximo Atingido!'
-                  : `Faltam ${levelInfo.xpRemainingToNextLevel} XP pra NV. ${levelInfo.level + 1}`}
-              </span>
-              <span className="text-[#9BB5DC]">
-                {levelInfo.level >= 250
-                  ? 'Rank Máximo: Ápice V LENDA'
-                  : `Faltam ${levelInfo.levelsToNextSublevel} ${levelInfo.levelsToNextSublevel === 1 ? 'nível' : 'níveis'} pra ${levelInfo.nextSublevelTitle} (próximo subnível)`}
-              </span>
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-[#8CA8D4]">
-                <span>Progresso do Subnível</span>
-                <span className="font-mono-num font-semibold text-[#D3E2FA]">
-                  {levelInfo.sublevelTitle} [{levelInfo.sublevelProgress}/10]
-                </span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-[#12315B] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#438DFF] to-[#82B6FF] transition-all duration-300"
-                  style={{ width: `${(levelInfo.sublevelProgress / 10) * 100}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-2.5 flex items-center justify-end text-[11px] text-[#8CA8D4]">
-            <span>
-              {unlockedCount}/{achievements.length} conquistas
-            </span>
-          </div>
+          <span className="font-mono-num text-xs font-bold text-white shrink-0">
+            {levelInfo.currentXpInLevel} / {levelInfo.xpRequiredForNext} XP
+          </span>
         </div>
       </section>
 
-      {/* KPI Summary Strip */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <motion.button
-          type="button"
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.05 }}
-          onClick={() => onNavigate('routine')}
-          className="text-left rounded-2xl border border-[#1D3E73] bg-[#0D1E38] p-5 hover:border-[#438DFF]/60 transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs text-[#8CA8D4]">
-            <span>Rotina de Hoje</span>
-            <CheckCircle2 className="w-4 h-4 text-[#438DFF]" />
-          </div>
-          <div className="mt-2 font-display text-2xl font-bold text-[#EAF1FF] font-mono-num">
-            {completedTodayCount}/{todaysTasks.length}{' '}
-            <span className="text-sm font-medium text-[#82B6FF]">
-              ({completionPct}%)
-            </span>
-          </div>
-          <div className="mt-3 h-1.5 w-full rounded-full bg-[#12315B] overflow-hidden">
-            <motion.div
-              animate={{ width: `${completionPct}%` }}
-              transition={{ duration: 0.6, ease: 'easeOut' }}
-              className="h-full bg-[#438DFF] xp-shimmer-overlay"
-            />
-          </div>
-        </motion.button>
-
-        <motion.button
-          type="button"
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.1 }}
-          onClick={() => onNavigate('finance')}
-          className="text-left rounded-2xl border border-[#1D3E73] bg-[#0D1E38] p-5 hover:border-[#438DFF]/60 transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs text-[#8CA8D4]">
-            <span>Saldo / Patrimônio</span>
-            <Wallet className="w-4 h-4 text-[#438DFF]" />
-          </div>
-          <div className="mt-2 font-display text-2xl font-bold text-[#EAF1FF] font-mono-num">
-            {formatBRL(financeSummary.balance)}
-          </div>
-          <div className="mt-2 text-xs text-[#8CA8D4] font-mono-num">
-            Reserva acumulada: {formatBRL(financeSummary.reserved)}
-          </div>
-        </motion.button>
-      </section>
-
-      {/* BOSS DA SEMANA — Abaixo do perfil */}
+      {/* BOSS DA SEMANA */}
       <WeeklyBossCard
         boss={user.weeklyBoss ?? createWeeklyBoss(today)}
         todayISO={today}
@@ -738,7 +664,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onOpenTitles={onOpenTitles}
       />
 
-      {/* CALENDÁRIO DE FOGO — Abaixo do Boss, acima de Treinos Registrados */}
+      {/* ROTINA DE HOJE (Mini linha) - DEPOIS do Boss */}
+      <motion.button
+        type="button"
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2 }}
+        onClick={() => onNavigate('routine')}
+        className="w-full text-left rounded-xl border border-[#1D3E73]/40 bg-[#0D1E38]/60 px-4 py-2.5 flex items-center gap-3 hover:border-[#438DFF]/60 transition-colors"
+      >
+        <span className="text-xs font-bold text-[#EAF1FF] shrink-0">
+          Rotina de Hoje: {completedTodayCount}/{todaysTasks.length}{' '}
+          <span className="text-[#82B6FF]">({completionPct}%)</span>
+        </span>
+        <div className="h-1.5 flex-1 rounded-full bg-[#12315B] overflow-hidden">
+          <motion.div
+            animate={{ width: `${completionPct}%` }}
+            transition={{ duration: 0.6, ease: 'easeOut' }}
+            className="h-full rounded-full bg-[#438DFF]"
+          />
+        </div>
+      </motion.button>
+
+      {/* CALENDÁRIO DE FOGO — Abaixo do Boss e Rotina, acima de Treinos Registrados */}
       <FireCalendar user={user} onOpenTitles={onOpenTitles} />
 
       {/* Upgraded Treinos Registrados Card */}
@@ -1099,6 +1047,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <Circle className="w-5 h-5 text-[#5879AD] shrink-0" />
                       )}
                       <div className="min-w-0">
+                        <div className="mb-1">
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase border ${getTaskClassBadgeClasses(
+                              getTaskOriginClass(task)
+                            )}`}
+                          >
+                            {getTaskOriginClass(task)}
+                          </span>
+                        </div>
                         <div
                           className={`text-sm font-medium ${
                             isPopping

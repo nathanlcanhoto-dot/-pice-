@@ -235,6 +235,40 @@ export function isRoutineMasterTask(task: TaskItem): boolean {
   return task.isAutoRoutineMaster === true || /^cls-[a-z]+-40$/.test(task.id);
 }
 
+export function getTaskOriginClass(task: TaskItem): CharacterClass {
+  if (
+    task.presetClass &&
+    ['Atleta', 'Empreendedor', 'Estudioso', 'Disciplinado'].includes(task.presetClass)
+  ) {
+    return task.presetClass;
+  }
+  const idLower = (task.id || '').toLowerCase();
+  if (idLower.includes('atleta')) return 'Atleta';
+  if (idLower.includes('empreendedor')) return 'Empreendedor';
+  if (idLower.includes('estudioso')) return 'Estudioso';
+  if (idLower.includes('disciplinado')) return 'Disciplinado';
+
+  const cat = task.category;
+  if (cat === 'Força') return 'Atleta';
+  if (cat === 'Finanças') return 'Empreendedor';
+  if (cat === 'Conhecimento') return 'Estudioso';
+  return 'Disciplinado';
+}
+
+export function getTaskClassBadgeClasses(cls: CharacterClass): string {
+  switch (cls) {
+    case 'Atleta':
+      return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400';
+    case 'Empreendedor':
+      return 'bg-amber-500/15 border-amber-400/40 text-amber-300';
+    case 'Estudioso':
+      return 'bg-purple-500/15 border-purple-400/40 text-purple-300';
+    case 'Disciplinado':
+    default:
+      return 'bg-blue-500/15 border-blue-400/40 text-blue-300';
+  }
+}
+
 export function carregarMissoes(classeAtual: string): MissaoClasseItem[] {
   const normalized = classeAtual.toLowerCase() as ClasseKey;
   return MISSOES_POR_CLASSE[normalized] || MISSOES_POR_CLASSE.empreendedor;

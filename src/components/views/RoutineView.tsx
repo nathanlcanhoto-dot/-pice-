@@ -15,7 +15,11 @@ import {
   TaskItem,
 } from '../../types/apice';
 import { ATTRIBUTE_KEYS, getTodayISO } from '../../utils/rpg';
-import { isRoutineMasterTask } from '../../data/presets';
+import {
+  getTaskClassBadgeClasses,
+  getTaskOriginClass,
+  isRoutineMasterTask,
+} from '../../data/presets';
 import { playMissionDing } from '../../utils/feedbackEffects';
 
 interface RoutineViewProps {
@@ -231,6 +235,15 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
                     </div>
 
                     <div className="min-w-0">
+                      <div className="mb-1">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold tracking-wider uppercase border ${getTaskClassBadgeClasses(
+                            getTaskOriginClass(task)
+                          )}`}
+                        >
+                          {getTaskOriginClass(task)}
+                        </span>
+                      </div>
                       <div
                         className={`text-sm sm:text-base font-bold flex items-center gap-2 ${
                           done ? 'text-amber-300' : 'text-[#EAF1FF]'
@@ -307,6 +320,15 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
                     <Check className="w-4 h-4 stroke-[3]" />
                   </span>
                   <div className="min-w-0">
+                    <div className="mb-1">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold tracking-wider uppercase border ${getTaskClassBadgeClasses(
+                          getTaskOriginClass(task)
+                        )}`}
+                      >
+                        {getTaskOriginClass(task)}
+                      </span>
+                    </div>
                     <div
                       className={`text-sm sm:text-base font-medium ${
                         isPopping

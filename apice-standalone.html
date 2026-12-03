@@ -17522,6 +17522,34 @@ const MISSOES_POR_CLASSE = {
 function isRoutineMasterTask(task) {
   return task.isAutoRoutineMaster === true || /^cls-[a-z]+-40$/.test(task.id);
 }
+function getTaskOriginClass(task) {
+  if (task.presetClass && ["Atleta", "Empreendedor", "Estudioso", "Disciplinado"].includes(task.presetClass)) {
+    return task.presetClass;
+  }
+  const idLower = (task.id || "").toLowerCase();
+  if (idLower.includes("atleta")) return "Atleta";
+  if (idLower.includes("empreendedor")) return "Empreendedor";
+  if (idLower.includes("estudioso")) return "Estudioso";
+  if (idLower.includes("disciplinado")) return "Disciplinado";
+  const cat = task.category;
+  if (cat === "Força") return "Atleta";
+  if (cat === "Finanças") return "Empreendedor";
+  if (cat === "Conhecimento") return "Estudioso";
+  return "Disciplinado";
+}
+function getTaskClassBadgeClasses(cls) {
+  switch (cls) {
+    case "Atleta":
+      return "bg-emerald-500/15 border-emerald-500/40 text-emerald-400";
+    case "Empreendedor":
+      return "bg-amber-500/15 border-amber-400/40 text-amber-300";
+    case "Estudioso":
+      return "bg-purple-500/15 border-purple-400/40 text-purple-300";
+    case "Disciplinado":
+    default:
+      return "bg-blue-500/15 border-blue-400/40 text-blue-300";
+  }
+}
 function carregarMissoes(classeAtual) {
   const normalized = classeAtual.toLowerCase();
   return MISSOES_POR_CLASSE[normalized] || MISSOES_POR_CLASSE.empreendedor;
@@ -19643,6 +19671,996 @@ async function compressImageToMax300KB(input) {
     }
   }
 }
+var module$1 = {};
+(function main(global, module, isWorker, workerSize) {
+  var canUseWorker = !!(global.Worker && global.Blob && global.Promise && global.OffscreenCanvas && global.OffscreenCanvasRenderingContext2D && global.HTMLCanvasElement && global.HTMLCanvasElement.prototype.transferControlToOffscreen && global.URL && global.URL.createObjectURL);
+  var canUsePaths = typeof Path2D === "function" && typeof DOMMatrix === "function";
+  var canDrawBitmap = function() {
+    if (!global.OffscreenCanvas) {
+      return false;
+    }
+    try {
+      var canvas = new OffscreenCanvas(1, 1);
+      var ctx = canvas.getContext("2d");
+      ctx.fillRect(0, 0, 1, 1);
+      var bitmap = canvas.transferToImageBitmap();
+      ctx.createPattern(bitmap, "no-repeat");
+    } catch (e) {
+      return false;
+    }
+    return true;
+  }();
+  function noop2() {
+  }
+  function promise(func) {
+    var ModulePromise = module.exports.Promise;
+    var Prom = ModulePromise !== void 0 ? ModulePromise : global.Promise;
+    if (typeof Prom === "function") {
+      return new Prom(func);
+    }
+    func(noop2, noop2);
+    return null;
+  }
+  var bitmapMapper = /* @__PURE__ */ function(skipTransform, map) {
+    return {
+      transform: function(bitmap) {
+        if (skipTransform) {
+          return bitmap;
+        }
+        if (map.has(bitmap)) {
+          return map.get(bitmap);
+        }
+        var canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(bitmap, 0, 0);
+        map.set(bitmap, canvas);
+        return canvas;
+      },
+      clear: function() {
+        map.clear();
+      }
+    };
+  }(canDrawBitmap, /* @__PURE__ */ new Map());
+  var raf = function() {
+    var TIME = Math.floor(1e3 / 60);
+    var frame2, cancel;
+    var frames = {};
+    var lastFrameTime = 0;
+    if (typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function") {
+      frame2 = function(cb2) {
+        var id2 = Math.random();
+        frames[id2] = requestAnimationFrame(function onFrame(time2) {
+          if (lastFrameTime === time2 || lastFrameTime + TIME - 1 < time2) {
+            lastFrameTime = time2;
+            delete frames[id2];
+            cb2();
+          } else {
+            frames[id2] = requestAnimationFrame(onFrame);
+          }
+        });
+        return id2;
+      };
+      cancel = function(id2) {
+        if (frames[id2]) {
+          cancelAnimationFrame(frames[id2]);
+        }
+      };
+    } else {
+      frame2 = function(cb2) {
+        return setTimeout(cb2, TIME);
+      };
+      cancel = function(timer) {
+        return clearTimeout(timer);
+      };
+    }
+    return { frame: frame2, cancel };
+  }();
+  var getWorker = /* @__PURE__ */ function() {
+    var worker;
+    var prom;
+    var resolves = {};
+    function decorate(worker2) {
+      function execute(options, callback) {
+        worker2.postMessage({ options: options || {}, callback });
+      }
+      worker2.init = function initWorker(canvas) {
+        var offscreen = canvas.transferControlToOffscreen();
+        worker2.postMessage({ canvas: offscreen }, [offscreen]);
+      };
+      worker2.fire = function fireWorker(options, size, done) {
+        if (prom) {
+          execute(options, null);
+          return prom;
+        }
+        var id2 = Math.random().toString(36).slice(2);
+        prom = promise(function(resolve) {
+          function workerDone(msg) {
+            if (msg.data.callback !== id2) {
+              return;
+            }
+            delete resolves[id2];
+            worker2.removeEventListener("message", workerDone);
+            prom = null;
+            bitmapMapper.clear();
+            done();
+            resolve();
+          }
+          worker2.addEventListener("message", workerDone);
+          execute(options, id2);
+          resolves[id2] = workerDone.bind(null, { data: { callback: id2 } });
+        });
+        return prom;
+      };
+      worker2.reset = function resetWorker() {
+        worker2.postMessage({ reset: true });
+        for (var id2 in resolves) {
+          resolves[id2]();
+          delete resolves[id2];
+        }
+      };
+    }
+    return function() {
+      if (worker) {
+        return worker;
+      }
+      if (!isWorker && canUseWorker) {
+        var code = [
+          "var CONFETTI, SIZE = {}, module = {};",
+          "(" + main.toString() + ")(this, module, true, SIZE);",
+          "onmessage = function(msg) {",
+          "  if (msg.data.options) {",
+          "    CONFETTI(msg.data.options).then(function () {",
+          "      if (msg.data.callback) {",
+          "        postMessage({ callback: msg.data.callback });",
+          "      }",
+          "    });",
+          "  } else if (msg.data.reset) {",
+          "    CONFETTI && CONFETTI.reset();",
+          "  } else if (msg.data.resize) {",
+          "    SIZE.width = msg.data.resize.width;",
+          "    SIZE.height = msg.data.resize.height;",
+          "  } else if (msg.data.canvas) {",
+          "    SIZE.width = msg.data.canvas.width;",
+          "    SIZE.height = msg.data.canvas.height;",
+          "    CONFETTI = module.exports.create(msg.data.canvas);",
+          "  }",
+          "}"
+        ].join("\n");
+        try {
+          worker = new Worker(URL.createObjectURL(new Blob([code])));
+        } catch (e) {
+          typeof console !== "undefined" && typeof console.warn === "function" ? console.warn("🎊 Could not load worker", e) : null;
+          return null;
+        }
+        decorate(worker);
+      }
+      return worker;
+    };
+  }();
+  var defaults = {
+    particleCount: 50,
+    angle: 90,
+    spread: 45,
+    startVelocity: 45,
+    decay: 0.9,
+    gravity: 1,
+    drift: 0,
+    ticks: 200,
+    x: 0.5,
+    y: 0.5,
+    shapes: ["square", "circle"],
+    zIndex: 100,
+    colors: [
+      "#26ccff",
+      "#a25afd",
+      "#ff5e7e",
+      "#88ff5a",
+      "#fcff42",
+      "#ffa62d",
+      "#ff36ff"
+    ],
+    // probably should be true, but back-compat
+    disableForReducedMotion: false,
+    scalar: 1
+  };
+  function convert(val, transform) {
+    return transform ? transform(val) : val;
+  }
+  function isOk(val) {
+    return !(val === null || val === void 0);
+  }
+  function prop(options, name, transform) {
+    return convert(
+      options && isOk(options[name]) ? options[name] : defaults[name],
+      transform
+    );
+  }
+  function onlyPositiveInt(number2) {
+    return number2 < 0 ? 0 : Math.floor(number2);
+  }
+  function randomInt(min, max) {
+    return Math.floor(Math.random() * (max - min)) + min;
+  }
+  function toDecimal(str) {
+    return parseInt(str, 16);
+  }
+  function colorsToRgb(colors) {
+    return colors.map(hexToRgb);
+  }
+  function hexToRgb(str) {
+    var val = String(str).replace(/[^0-9a-f]/gi, "");
+    if (val.length < 6) {
+      val = val[0] + val[0] + val[1] + val[1] + val[2] + val[2];
+    }
+    return {
+      r: toDecimal(val.substring(0, 2)),
+      g: toDecimal(val.substring(2, 4)),
+      b: toDecimal(val.substring(4, 6))
+    };
+  }
+  function getOrigin(options) {
+    var origin = prop(options, "origin", Object);
+    origin.x = prop(origin, "x", Number);
+    origin.y = prop(origin, "y", Number);
+    return origin;
+  }
+  function setCanvasWindowSize(canvas) {
+    canvas.width = document.documentElement.clientWidth;
+    canvas.height = document.documentElement.clientHeight;
+  }
+  function setCanvasRectSize(canvas) {
+    var rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+  }
+  function getCanvas(zIndex) {
+    var canvas = document.createElement("canvas");
+    canvas.style.position = "fixed";
+    canvas.style.top = "0px";
+    canvas.style.left = "0px";
+    canvas.style.pointerEvents = "none";
+    canvas.style.zIndex = zIndex;
+    return canvas;
+  }
+  function ellipse(context, x2, y2, radiusX, radiusY, rotation, startAngle, endAngle, antiClockwise) {
+    context.save();
+    context.translate(x2, y2);
+    context.rotate(rotation);
+    context.scale(radiusX, radiusY);
+    context.arc(0, 0, 1, startAngle, endAngle, antiClockwise);
+    context.restore();
+  }
+  function randomPhysics(opts) {
+    var radAngle = opts.angle * (Math.PI / 180);
+    var radSpread = opts.spread * (Math.PI / 180);
+    return {
+      x: opts.x,
+      y: opts.y,
+      wobble: Math.random() * 10,
+      wobbleSpeed: Math.min(0.11, Math.random() * 0.1 + 0.05),
+      velocity: opts.startVelocity * 0.5 + Math.random() * opts.startVelocity,
+      angle2D: -radAngle + (0.5 * radSpread - Math.random() * radSpread),
+      tiltAngle: (Math.random() * (0.75 - 0.25) + 0.25) * Math.PI,
+      color: opts.color,
+      shape: opts.shape,
+      tick: 0,
+      totalTicks: opts.ticks,
+      decay: opts.decay,
+      drift: opts.drift,
+      random: Math.random() + 2,
+      tiltSin: 0,
+      tiltCos: 0,
+      wobbleX: 0,
+      wobbleY: 0,
+      gravity: opts.gravity * 3,
+      ovalScalar: 0.6,
+      scalar: opts.scalar,
+      flat: opts.flat
+    };
+  }
+  function updateFetti(context, fetti) {
+    fetti.x += Math.cos(fetti.angle2D) * fetti.velocity + fetti.drift;
+    fetti.y += Math.sin(fetti.angle2D) * fetti.velocity + fetti.gravity;
+    fetti.velocity *= fetti.decay;
+    if (fetti.flat) {
+      fetti.wobble = 0;
+      fetti.wobbleX = fetti.x + 10 * fetti.scalar;
+      fetti.wobbleY = fetti.y + 10 * fetti.scalar;
+      fetti.tiltSin = 0;
+      fetti.tiltCos = 0;
+      fetti.random = 1;
+    } else {
+      fetti.wobble += fetti.wobbleSpeed;
+      fetti.wobbleX = fetti.x + 10 * fetti.scalar * Math.cos(fetti.wobble);
+      fetti.wobbleY = fetti.y + 10 * fetti.scalar * Math.sin(fetti.wobble);
+      fetti.tiltAngle += 0.1;
+      fetti.tiltSin = Math.sin(fetti.tiltAngle);
+      fetti.tiltCos = Math.cos(fetti.tiltAngle);
+      fetti.random = Math.random() + 2;
+    }
+    var progress2 = fetti.tick++ / fetti.totalTicks;
+    var x1 = fetti.x + fetti.random * fetti.tiltCos;
+    var y1 = fetti.y + fetti.random * fetti.tiltSin;
+    var x2 = fetti.wobbleX + fetti.random * fetti.tiltCos;
+    var y2 = fetti.wobbleY + fetti.random * fetti.tiltSin;
+    context.fillStyle = "rgba(" + fetti.color.r + ", " + fetti.color.g + ", " + fetti.color.b + ", " + (1 - progress2) + ")";
+    context.beginPath();
+    if (canUsePaths && fetti.shape.type === "path" && typeof fetti.shape.path === "string" && Array.isArray(fetti.shape.matrix)) {
+      context.fill(transformPath2D(
+        fetti.shape.path,
+        fetti.shape.matrix,
+        fetti.x,
+        fetti.y,
+        Math.abs(x2 - x1) * 0.1,
+        Math.abs(y2 - y1) * 0.1,
+        Math.PI / 10 * fetti.wobble
+      ));
+    } else if (fetti.shape.type === "bitmap") {
+      var rotation = Math.PI / 10 * fetti.wobble;
+      var scaleX2 = Math.abs(x2 - x1) * 0.1;
+      var scaleY2 = Math.abs(y2 - y1) * 0.1;
+      var width = fetti.shape.bitmap.width * fetti.scalar;
+      var height = fetti.shape.bitmap.height * fetti.scalar;
+      var matrix = new DOMMatrix([
+        Math.cos(rotation) * scaleX2,
+        Math.sin(rotation) * scaleX2,
+        -Math.sin(rotation) * scaleY2,
+        Math.cos(rotation) * scaleY2,
+        fetti.x,
+        fetti.y
+      ]);
+      matrix.multiplySelf(new DOMMatrix(fetti.shape.matrix));
+      var pattern = context.createPattern(bitmapMapper.transform(fetti.shape.bitmap), "no-repeat");
+      pattern.setTransform(matrix);
+      context.globalAlpha = 1 - progress2;
+      context.fillStyle = pattern;
+      context.fillRect(
+        fetti.x - width / 2,
+        fetti.y - height / 2,
+        width,
+        height
+      );
+      context.globalAlpha = 1;
+    } else if (fetti.shape === "circle") {
+      context.ellipse ? context.ellipse(fetti.x, fetti.y, Math.abs(x2 - x1) * fetti.ovalScalar, Math.abs(y2 - y1) * fetti.ovalScalar, Math.PI / 10 * fetti.wobble, 0, 2 * Math.PI) : ellipse(context, fetti.x, fetti.y, Math.abs(x2 - x1) * fetti.ovalScalar, Math.abs(y2 - y1) * fetti.ovalScalar, Math.PI / 10 * fetti.wobble, 0, 2 * Math.PI);
+    } else if (fetti.shape === "star") {
+      var rot = Math.PI / 2 * 3;
+      var innerRadius = 4 * fetti.scalar;
+      var outerRadius = 8 * fetti.scalar;
+      var x3 = fetti.x;
+      var y3 = fetti.y;
+      var spikes = 5;
+      var step = Math.PI / spikes;
+      while (spikes--) {
+        x3 = fetti.x + Math.cos(rot) * outerRadius;
+        y3 = fetti.y + Math.sin(rot) * outerRadius;
+        context.lineTo(x3, y3);
+        rot += step;
+        x3 = fetti.x + Math.cos(rot) * innerRadius;
+        y3 = fetti.y + Math.sin(rot) * innerRadius;
+        context.lineTo(x3, y3);
+        rot += step;
+      }
+    } else {
+      context.moveTo(Math.floor(fetti.x), Math.floor(fetti.y));
+      context.lineTo(Math.floor(fetti.wobbleX), Math.floor(y1));
+      context.lineTo(Math.floor(x2), Math.floor(y2));
+      context.lineTo(Math.floor(x1), Math.floor(fetti.wobbleY));
+    }
+    context.closePath();
+    context.fill();
+    return fetti.tick < fetti.totalTicks;
+  }
+  function animate(canvas, fettis, resizer, size, done) {
+    var animatingFettis = fettis.slice();
+    var context = canvas.getContext("2d");
+    var animationFrame;
+    var destroy;
+    var prom = promise(function(resolve) {
+      function onDone() {
+        animationFrame = destroy = null;
+        context.clearRect(0, 0, size.width, size.height);
+        bitmapMapper.clear();
+        done();
+        resolve();
+      }
+      function update() {
+        if (isWorker && !(size.width === workerSize.width && size.height === workerSize.height)) {
+          size.width = canvas.width = workerSize.width;
+          size.height = canvas.height = workerSize.height;
+        }
+        if (!size.width && !size.height) {
+          resizer(canvas);
+          size.width = canvas.width;
+          size.height = canvas.height;
+        }
+        context.clearRect(0, 0, size.width, size.height);
+        animatingFettis = animatingFettis.filter(function(fetti) {
+          return updateFetti(context, fetti);
+        });
+        if (animatingFettis.length) {
+          animationFrame = raf.frame(update);
+        } else {
+          onDone();
+        }
+      }
+      animationFrame = raf.frame(update);
+      destroy = onDone;
+    });
+    return {
+      addFettis: function(fettis2) {
+        animatingFettis = animatingFettis.concat(fettis2);
+        return prom;
+      },
+      canvas,
+      promise: prom,
+      reset: function() {
+        if (animationFrame) {
+          raf.cancel(animationFrame);
+        }
+        if (destroy) {
+          destroy();
+        }
+      }
+    };
+  }
+  function confettiCannon(canvas, globalOpts) {
+    var isLibCanvas = !canvas;
+    var allowResize = !!prop(globalOpts || {}, "resize");
+    var hasResizeEventRegistered = false;
+    var globalDisableForReducedMotion = prop(globalOpts, "disableForReducedMotion", Boolean);
+    var shouldUseWorker = canUseWorker && !!prop(globalOpts || {}, "useWorker");
+    var worker = shouldUseWorker ? getWorker() : null;
+    var resizer = isLibCanvas ? setCanvasWindowSize : setCanvasRectSize;
+    var initialized = canvas && worker ? !!canvas.__confetti_initialized : false;
+    var preferLessMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion)").matches;
+    var animationObj;
+    function fireLocal(options, size, done) {
+      var particleCount = prop(options, "particleCount", onlyPositiveInt);
+      var angle = prop(options, "angle", Number);
+      var spread = prop(options, "spread", Number);
+      var startVelocity = prop(options, "startVelocity", Number);
+      var decay = prop(options, "decay", Number);
+      var gravity = prop(options, "gravity", Number);
+      var drift = prop(options, "drift", Number);
+      var colors = prop(options, "colors", colorsToRgb);
+      var ticks = prop(options, "ticks", Number);
+      var shapes = prop(options, "shapes");
+      var scalar = prop(options, "scalar");
+      var flat = !!prop(options, "flat");
+      var origin = getOrigin(options);
+      var temp = particleCount;
+      var fettis = [];
+      var startX = canvas.width * origin.x;
+      var startY = canvas.height * origin.y;
+      while (temp--) {
+        fettis.push(
+          randomPhysics({
+            x: startX,
+            y: startY,
+            angle,
+            spread,
+            startVelocity,
+            color: colors[temp % colors.length],
+            shape: shapes[randomInt(0, shapes.length)],
+            ticks,
+            decay,
+            gravity,
+            drift,
+            scalar,
+            flat
+          })
+        );
+      }
+      if (animationObj) {
+        return animationObj.addFettis(fettis);
+      }
+      animationObj = animate(canvas, fettis, resizer, size, done);
+      return animationObj.promise;
+    }
+    function fire(options) {
+      var disableForReducedMotion = globalDisableForReducedMotion || prop(options, "disableForReducedMotion", Boolean);
+      var zIndex = prop(options, "zIndex", Number);
+      if (disableForReducedMotion && preferLessMotion) {
+        return promise(function(resolve) {
+          resolve();
+        });
+      }
+      if (isLibCanvas && animationObj) {
+        canvas = animationObj.canvas;
+      } else if (isLibCanvas && !canvas) {
+        canvas = getCanvas(zIndex);
+        document.body.appendChild(canvas);
+      }
+      if (allowResize && !initialized) {
+        resizer(canvas);
+      }
+      var size = {
+        width: canvas.width,
+        height: canvas.height
+      };
+      if (worker && !initialized) {
+        worker.init(canvas);
+      }
+      initialized = true;
+      if (worker) {
+        canvas.__confetti_initialized = true;
+      }
+      function onResize() {
+        if (worker) {
+          var obj = {
+            getBoundingClientRect: function() {
+              if (!isLibCanvas) {
+                return canvas.getBoundingClientRect();
+              }
+            }
+          };
+          resizer(obj);
+          worker.postMessage({
+            resize: {
+              width: obj.width,
+              height: obj.height
+            }
+          });
+          return;
+        }
+        size.width = size.height = null;
+      }
+      function done() {
+        animationObj = null;
+        if (allowResize) {
+          hasResizeEventRegistered = false;
+          global.removeEventListener("resize", onResize);
+        }
+        if (isLibCanvas && canvas) {
+          if (document.body.contains(canvas)) {
+            document.body.removeChild(canvas);
+          }
+          canvas = null;
+          initialized = false;
+        }
+      }
+      if (allowResize && !hasResizeEventRegistered) {
+        hasResizeEventRegistered = true;
+        global.addEventListener("resize", onResize, false);
+      }
+      if (worker) {
+        return worker.fire(options, size, done);
+      }
+      return fireLocal(options, size, done);
+    }
+    fire.reset = function() {
+      if (worker) {
+        worker.reset();
+      }
+      if (animationObj) {
+        animationObj.reset();
+      }
+    };
+    return fire;
+  }
+  var defaultFire;
+  function getDefaultFire() {
+    if (!defaultFire) {
+      defaultFire = confettiCannon(null, { useWorker: true, resize: true });
+    }
+    return defaultFire;
+  }
+  function transformPath2D(pathString, pathMatrix, x2, y2, scaleX2, scaleY2, rotation) {
+    var path2d = new Path2D(pathString);
+    var t1 = new Path2D();
+    t1.addPath(path2d, new DOMMatrix(pathMatrix));
+    var t2 = new Path2D();
+    t2.addPath(t1, new DOMMatrix([
+      Math.cos(rotation) * scaleX2,
+      Math.sin(rotation) * scaleX2,
+      -Math.sin(rotation) * scaleY2,
+      Math.cos(rotation) * scaleY2,
+      x2,
+      y2
+    ]));
+    return t2;
+  }
+  function shapeFromPath(pathData) {
+    if (!canUsePaths) {
+      throw new Error("path confetti are not supported in this browser");
+    }
+    var path, matrix;
+    if (typeof pathData === "string") {
+      path = pathData;
+    } else {
+      path = pathData.path;
+      matrix = pathData.matrix;
+    }
+    var path2d = new Path2D(path);
+    var tempCanvas = document.createElement("canvas");
+    var tempCtx = tempCanvas.getContext("2d");
+    if (!matrix) {
+      var maxSize = 1e3;
+      var minX = maxSize;
+      var minY = maxSize;
+      var maxX = 0;
+      var maxY = 0;
+      var width, height;
+      for (var x2 = 0; x2 < maxSize; x2 += 2) {
+        for (var y2 = 0; y2 < maxSize; y2 += 2) {
+          if (tempCtx.isPointInPath(path2d, x2, y2, "nonzero")) {
+            minX = Math.min(minX, x2);
+            minY = Math.min(minY, y2);
+            maxX = Math.max(maxX, x2);
+            maxY = Math.max(maxY, y2);
+          }
+        }
+      }
+      width = maxX - minX;
+      height = maxY - minY;
+      var maxDesiredSize = 10;
+      var scale2 = Math.min(maxDesiredSize / width, maxDesiredSize / height);
+      matrix = [
+        scale2,
+        0,
+        0,
+        scale2,
+        -Math.round(width / 2 + minX) * scale2,
+        -Math.round(height / 2 + minY) * scale2
+      ];
+    }
+    return {
+      type: "path",
+      path,
+      matrix
+    };
+  }
+  function shapeFromText(textData) {
+    var text, scalar = 1, color2 = "#000000", fontFamily = '"Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", "EmojiOne Color", "Android Emoji", "Twemoji Mozilla", "system emoji", sans-serif';
+    if (typeof textData === "string") {
+      text = textData;
+    } else {
+      text = textData.text;
+      scalar = "scalar" in textData ? textData.scalar : scalar;
+      fontFamily = "fontFamily" in textData ? textData.fontFamily : fontFamily;
+      color2 = "color" in textData ? textData.color : color2;
+    }
+    var fontSize = 10 * scalar;
+    var font = "" + fontSize + "px " + fontFamily;
+    var canvas = new OffscreenCanvas(fontSize, fontSize);
+    var ctx = canvas.getContext("2d");
+    ctx.font = font;
+    var size = ctx.measureText(text);
+    var width = Math.ceil(size.actualBoundingBoxRight + size.actualBoundingBoxLeft);
+    var height = Math.ceil(size.actualBoundingBoxAscent + size.actualBoundingBoxDescent);
+    var padding = 2;
+    var x2 = size.actualBoundingBoxLeft + padding;
+    var y2 = size.actualBoundingBoxAscent + padding;
+    width += padding + padding;
+    height += padding + padding;
+    canvas = new OffscreenCanvas(width, height);
+    ctx = canvas.getContext("2d");
+    ctx.font = font;
+    ctx.fillStyle = color2;
+    ctx.fillText(text, x2, y2);
+    var scale2 = 1 / scalar;
+    return {
+      type: "bitmap",
+      // TODO these probably need to be transfered for workers
+      bitmap: canvas.transferToImageBitmap(),
+      matrix: [scale2, 0, 0, scale2, -width * scale2 / 2, -height * scale2 / 2]
+    };
+  }
+  module.exports = function() {
+    return getDefaultFire().apply(this, arguments);
+  };
+  module.exports.reset = function() {
+    getDefaultFire().reset();
+  };
+  module.exports.create = confettiCannon;
+  module.exports.shapeFromPath = shapeFromPath;
+  module.exports.shapeFromText = shapeFromText;
+})(function() {
+  if (typeof window !== "undefined") {
+    return window;
+  }
+  if (typeof self !== "undefined") {
+    return self;
+  }
+  return this || {};
+}(), module$1, false);
+const confetti = module$1.exports;
+module$1.exports.create;
+const SETTINGS_STORAGE_KEY = "apice_app_settings_v1";
+const SETTINGS_EVENT_NAME = "apice-app-settings-changed";
+const DEFAULT_APP_SETTINGS = {
+  soundsEnabled: true,
+  vibrationEnabled: true,
+  predictionEnabled: true,
+  bossSoundsEnabled: true,
+  victorySoundsEnabled: true,
+  damageSoundsEnabled: true,
+  bossAnimationsEnabled: true,
+  bossAngryNotifsEnabled: true
+};
+function getAppSettings() {
+  if (typeof window === "undefined") return { ...DEFAULT_APP_SETTINGS };
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_APP_SETTINGS };
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_APP_SETTINGS,
+      ...parsed
+    };
+  } catch {
+    return { ...DEFAULT_APP_SETTINGS };
+  }
+}
+function saveAppSettings(next) {
+  const safe = {
+    ...DEFAULT_APP_SETTINGS,
+    ...next
+  };
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(safe));
+      window.dispatchEvent(
+        new CustomEvent(SETTINGS_EVENT_NAME, { detail: safe })
+      );
+    } catch {
+    }
+  }
+  return safe;
+}
+function updateAppSettings(patch) {
+  const curr = getAppSettings();
+  return saveAppSettings({ ...curr, ...patch });
+}
+function resetAppSettings() {
+  return saveAppSettings({ ...DEFAULT_APP_SETTINGS });
+}
+function useAppSettings() {
+  const [settings, setSettings] = reactExports.useState(() => getAppSettings());
+  reactExports.useEffect(() => {
+    const handler = (e) => {
+      const custom = e;
+      if (custom.detail) {
+        setSettings(custom.detail);
+      } else {
+        setSettings(getAppSettings());
+      }
+    };
+    const storageHandler = (e) => {
+      if (e.key === SETTINGS_STORAGE_KEY) {
+        setSettings(getAppSettings());
+      }
+    };
+    window.addEventListener(SETTINGS_EVENT_NAME, handler);
+    window.addEventListener("storage", storageHandler);
+    return () => {
+      window.removeEventListener(SETTINGS_EVENT_NAME, handler);
+      window.removeEventListener("storage", storageHandler);
+    };
+  }, []);
+  const updateSettings = reactExports.useCallback((patch) => {
+    setSettings(updateAppSettings(patch));
+  }, []);
+  const restoreDefaults = reactExports.useCallback(() => {
+    setSettings(resetAppSettings());
+  }, []);
+  return {
+    settings,
+    updateSettings,
+    restoreDefaults
+  };
+}
+let sharedAudioCtx = null;
+const MASTER_VOLUME = 0.5;
+function getAudioContext() {
+  if (typeof window === "undefined") return null;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === "suspended") {
+      void sharedAudioCtx.resume();
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+function canPlayCategory(category) {
+  const settings = getAppSettings();
+  if (!settings.soundsEnabled) return false;
+  if (category === "boss") return settings.bossSoundsEnabled;
+  if (category === "victory") return settings.victorySoundsEnabled;
+  if (category === "damage") return settings.damageSoundsEnabled;
+  return true;
+}
+function createNoiseBuffer(ctx, durationSec) {
+  const sampleRate = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(sampleRate * durationSec));
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  return buffer;
+}
+function playMissionDing() {
+  if (!canPlayCategory("general")) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now2 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, now2);
+    osc.frequency.exponentialRampToValueAtTime(1318.5, now2 + 0.08);
+    gain.gain.setValueAtTime(1e-3, now2);
+    gain.gain.linearRampToValueAtTime(0.14 * MASTER_VOLUME, now2 + 0.015);
+    gain.gain.exponentialRampToValueAtTime(1e-4, now2 + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now2);
+    osc.stop(now2 + 0.24);
+  } catch {
+  }
+}
+function playBossAttackHit() {
+  if (!canPlayCategory("boss")) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now2 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(175, now2);
+    osc.frequency.exponentialRampToValueAtTime(46, now2 + 0.14);
+    gain.gain.setValueAtTime(1e-3, now2);
+    gain.gain.linearRampToValueAtTime(0.32 * MASTER_VOLUME, now2 + 0.01);
+    gain.gain.exponentialRampToValueAtTime(1e-4, now2 + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now2);
+    osc.stop(now2 + 0.17);
+    const noise = ctx.createBufferSource();
+    noise.buffer = createNoiseBuffer(ctx, 0.09);
+    const filter2 = ctx.createBiquadFilter();
+    filter2.type = "lowpass";
+    filter2.frequency.setValueAtTime(900, now2);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22 * MASTER_VOLUME, now2);
+    nGain.gain.exponentialRampToValueAtTime(1e-4, now2 + 0.08);
+    noise.connect(filter2);
+    filter2.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now2);
+    noise.stop(now2 + 0.09);
+  } catch {
+  }
+}
+function playBossClickGrowl() {
+  if (!canPlayCategory("boss")) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now2 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter2 = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(96, now2);
+    osc.frequency.linearRampToValueAtTime(64, now2 + 0.24);
+    filter2.type = "lowpass";
+    filter2.frequency.setValueAtTime(280, now2);
+    gain.gain.setValueAtTime(1e-3, now2);
+    gain.gain.linearRampToValueAtTime(0.14 * MASTER_VOLUME, now2 + 0.04);
+    gain.gain.exponentialRampToValueAtTime(1e-4, now2 + 0.26);
+    osc.connect(filter2);
+    filter2.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now2);
+    osc.stop(now2 + 0.28);
+  } catch {
+  }
+}
+function playAchievementChime() {
+  if (!canPlayCategory("victory")) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const notes = [659.25, 880, 1174.66];
+    const now2 = ctx.currentTime;
+    notes.forEach((freq, idx) => {
+      const start = now2 + idx * 0.07;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(1e-3, start);
+      gain.gain.linearRampToValueAtTime(0.16 * MASTER_VOLUME, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(1e-4, start + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    });
+  } catch {
+  }
+}
+function fireGoldConfetti() {
+  try {
+    const colors = ["#FBBF24", "#FDE68A", "#F59E0B", "#FFFBEB"];
+    confetti({
+      particleCount: 80,
+      spread: 85,
+      origin: { y: 0.6 },
+      colors,
+      zIndex: 9999,
+      disableForReducedMotion: true
+    });
+    setTimeout(() => {
+      confetti({
+        particleCount: 55,
+        angle: 60,
+        spread: 60,
+        origin: { x: 0.05, y: 0.65 },
+        colors,
+        zIndex: 9999,
+        disableForReducedMotion: true
+      });
+      confetti({
+        particleCount: 55,
+        angle: 120,
+        spread: 60,
+        origin: { x: 0.95, y: 0.65 },
+        colors,
+        zIndex: 9999,
+        disableForReducedMotion: true
+      });
+    }, 180);
+  } catch {
+  }
+}
+function fireLevelUpConfetti() {
+  let stopped = false;
+  try {
+    const colors = ["#438DFF", "#82B6FF", "#FBBF24", "#FDE68A", "#EAF1FF"];
+    const end = Date.now() + 1900;
+    const frame2 = () => {
+      if (stopped) return;
+      confetti({
+        particleCount: 4,
+        angle: 60,
+        spread: 58,
+        origin: { x: 0, y: 0.55 },
+        colors,
+        zIndex: 9999,
+        disableForReducedMotion: true
+      });
+      confetti({
+        particleCount: 4,
+        angle: 120,
+        spread: 58,
+        origin: { x: 1, y: 0.55 },
+        colors,
+        zIndex: 9999,
+        disableForReducedMotion: true
+      });
+      if (Date.now() < end) {
+        requestAnimationFrame(frame2);
+      }
+    };
+    frame2();
+  } catch {
+  }
+  return () => {
+    stopped = true;
+  };
+}
 const STORAGE_KEY = "apice_platform_store_v1";
 const CLASS_STORAGE_KEY = "apice_selected_class_v1";
 function getCurrentTimeHHMM() {
@@ -19884,6 +20902,18 @@ function migrateUserIfNeeded(user) {
       characterClass: safeClass
     }
   };
+  if (nextUser.weeklyBoss && nextUser.weeklyBoss.baseHp < 2e3) {
+    const defaultHp = nextUser.weeklyBoss.bossId === "preguica" ? 3e3 : nextUser.weeklyBoss.bossId === "procrastinacao" ? 3100 : nextUser.weeklyBoss.bossId === "ansiedade" ? 3200 : 3500;
+    const penalty = nextUser.weeklyBoss.hpPenalty ?? 0;
+    nextUser = {
+      ...nextUser,
+      weeklyBoss: {
+        ...nextUser.weeklyBoss,
+        baseHp: defaultHp,
+        maxHp: defaultHp + penalty
+      }
+    };
+  }
   nextUser = reconcileFinancesAndGoals(nextUser);
   const clsLower = safeClass.toLowerCase();
   const hasAllNewMissions = nextUser.tasks.some(
@@ -20035,7 +21065,7 @@ function loadInitialStore() {
     }
   } catch {
   }
-  const starter = createBlankUser("Nathan", savedClass);
+  const starter = createBlankUser("Guerreiro", savedClass);
   return {
     version: 1,
     activeUserId: starter.profile.id,
@@ -20267,6 +21297,12 @@ function useApiceStore() {
   const [unlockQueue, setUnlockQueue] = reactExports.useState([]);
   const [levelUpQueue, setLevelUpQueue] = reactExports.useState([]);
   const [routineMasterUnlockedAt, setRoutineMasterUnlockedAt] = reactExports.useState(0);
+  const [bossHit, setBossHit] = reactExports.useState(null);
+  const [critFlashAt, setCritFlashAt] = reactExports.useState(0);
+  const [recordUnlockPopup, setRecordUnlockPopup] = reactExports.useState(null);
+  const dismissRecordUnlockPopup = reactExports.useCallback(() => {
+    setRecordUnlockPopup(null);
+  }, []);
   const hasAttemptedRecoveryRef = reactExports.useRef(false);
   const isMigratingPhotosRef = reactExports.useRef(false);
   reactExports.useEffect(() => {
@@ -20318,7 +21354,7 @@ function useApiceStore() {
     return () => clearTimeout(t2);
   }, [toast]);
   const rawActiveUser = store.users[store.activeUserId];
-  const activeUser = rawActiveUser || createBlankUser(store.activeUserId || "Nathan", "Disciplinado");
+  const activeUser = rawActiveUser || createBlankUser(store.activeUserId || "Guerreiro", "Disciplinado");
   reactExports.useEffect(() => {
     if (isMigratingPhotosRef.current) return;
     const allUsers = Object.values(store.users);
@@ -21272,6 +22308,193 @@ function useApiceStore() {
     },
     [notify, updateActiveUser]
   );
+  const logQuickWorkout = reactExports.useCallback(
+    (input) => {
+      const today = input.date || getTodayISO();
+      const wkId = `wk-q-${Date.now()}`;
+      const xp = 50;
+      const coins = 20;
+      const bossDmg = 30;
+      const type = mapCategoryToWorkoutType(input.category, input.category);
+      const title = `${input.category} - ${input.durationMinutes} min - ${input.intensity}`;
+      playBossAttackHit();
+      setBossHit({
+        id: `hit-${Date.now()}`,
+        amount: bossDmg,
+        isCrit: false,
+        label: `-${bossDmg} HP`,
+        timestamp: Date.now()
+      });
+      updateActiveUser((user) => {
+        var _a2;
+        const kcal = calculateWorkoutCalories(
+          type,
+          input.durationMinutes,
+          input.intensity,
+          user.profile.weightKg
+        );
+        const newWk = {
+          id: wkId,
+          type,
+          date: today,
+          durationMinutes: input.durationMinutes,
+          intensity: input.intensity,
+          notes: ((_a2 = input.notes) == null ? void 0 : _a2.trim()) || title,
+          xpEarned: xp,
+          calories: kcal,
+          mode: "rapido",
+          coinsEarned: coins,
+          bossDamage: bossDmg,
+          distanceKm: input.distanceKm,
+          roundsCount: input.roundsCount
+        };
+        const granted = grantXpAtomic(
+          {
+            ...user,
+            coins: (user.coins ?? 0) + coins,
+            workouts: [newWk, ...user.workouts]
+          },
+          `workout:${wkId}`,
+          `Treino Rápido: ${title}`,
+          "Força",
+          xp,
+          today
+        );
+        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(today);
+        return {
+          ...granted,
+          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
+            sourceKey: `workout:${wkId}`,
+            date: today,
+            amount: bossDmg,
+            label: `Treino Rápido: ${input.category}`
+          })
+        };
+      }, { entityType: "workout", entityId: wkId, action: "upsert" });
+      notify(`⚡ Treino Rápido registrado! +${xp} XP, +${coins} moedas, Boss -${bossDmg} HP`);
+    },
+    [updateActiveUser, notify]
+  );
+  const logDetailedWorkout = reactExports.useCallback(
+    (input) => {
+      var _a2, _b;
+      const today = input.date || getTodayISO();
+      const wkId = `wk-d-${Date.now()}`;
+      const exCount = ((_a2 = input.exercises) == null ? void 0 : _a2.length) ?? 0;
+      const isMusculacao = input.category === "Musculação";
+      const xp = isMusculacao ? 100 + Math.max(0, exCount - 1) * 20 : 120;
+      const coins = 50;
+      const bossDmg = isMusculacao ? 80 + Math.max(0, exCount - 1) * 20 : 80;
+      const cleanActivity = ((_b = input.activityName) == null ? void 0 : _b.trim()) || (isMusculacao ? `${exCount} exercícios` : input.category);
+      const type = mapCategoryToWorkoutType(input.category, cleanActivity);
+      const intensity = input.intensity || "Alta";
+      playBossAttackHit();
+      setBossHit({
+        id: `hit-${Date.now()}`,
+        amount: bossDmg,
+        isCrit: false,
+        label: `-${bossDmg} HP`,
+        timestamp: Date.now()
+      });
+      let newPrTriggered = null;
+      let extraXp = 0;
+      updateActiveUser((user) => {
+        var _a3;
+        let nextRecords = [...user.personalRecords];
+        const exercisesWithPr = (input.exercises ?? []).map((ex) => {
+          const targetKey = normalizeActivityKey(input.category, ex.name);
+          const existingPr = nextRecords.find(
+            (pr) => normalizeActivityKey(inferRecordCategory(pr), pr.exercise) === targetKey || pr.exercise.trim().toLowerCase() === ex.name.trim().toLowerCase()
+          );
+          const isBetter = input.countForRecords !== false && isBetterRecordValue(ex.weightKg, "kg", "max", existingPr);
+          if (isBetter) {
+            extraXp += 50;
+            const prId = existingPr ? existingPr.id : `pr-${Date.now()}-${Math.random().toString(36).slice(2, 4)}`;
+            const newPr = {
+              id: prId,
+              exercise: ex.name,
+              value: `${ex.weightKg} kg`,
+              date: today,
+              category: input.category,
+              unit: "kg",
+              numericValue: ex.weightKg,
+              comparisonMode: "max",
+              workoutId: wkId
+            };
+            if (existingPr) {
+              nextRecords = nextRecords.map((r2) => r2.id === existingPr.id ? newPr : r2);
+            } else {
+              nextRecords = [newPr, ...nextRecords];
+            }
+            newPrTriggered = {
+              id: prId,
+              activityName: ex.name,
+              valueLabel: `${ex.weightKg} kg`,
+              xpBonus: 50,
+              beatenCount: 1
+            };
+          }
+          return { ...ex, isNewRecord: isBetter };
+        });
+        const totalXp = xp + extraXp;
+        const kcal = calculateWorkoutCalories(
+          type,
+          input.durationMinutes,
+          intensity,
+          user.profile.weightKg
+        );
+        const newWorkout = {
+          id: wkId,
+          type,
+          date: today,
+          durationMinutes: input.durationMinutes,
+          intensity,
+          notes: ((_a3 = input.notes) == null ? void 0 : _a3.trim()) || `${cleanActivity} · ${input.durationMinutes} min`,
+          xpEarned: totalXp,
+          calories: kcal,
+          mode: "detalhado",
+          exercises: exercisesWithPr,
+          coinsEarned: coins,
+          bossDamage: bossDmg,
+          distanceKm: input.distanceKm,
+          paceLabel: input.paceLabel,
+          roundsCount: input.roundsCount,
+          fightType: input.fightType,
+          roundDurationMin: input.roundDurationMin
+        };
+        const granted = grantXpAtomic(
+          {
+            ...user,
+            coins: (user.coins ?? 0) + coins,
+            workouts: [newWorkout, ...user.workouts],
+            personalRecords: nextRecords
+          },
+          `workout:${wkId}`,
+          `Treino Detalhado: ${cleanActivity}`,
+          "Força",
+          totalXp,
+          today
+        );
+        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(today);
+        return {
+          ...granted,
+          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
+            sourceKey: `workout:${wkId}`,
+            date: today,
+            amount: bossDmg,
+            label: `Treino Detalhado: ${cleanActivity}`
+          })
+        };
+      }, { entityType: "workout", entityId: wkId, action: "upsert" });
+      if (newPrTriggered) {
+        setRecordUnlockPopup(newPrTriggered);
+      }
+      notify(
+        `📝 Treino Detalhado registrado! +${xp + extraXp} XP, +${coins} moedas, Boss -${bossDmg} HP${extraXp > 0 ? " · 🏆 Novo PR!" : ""}`
+      );
+    },
+    [updateActiveUser, notify]
+  );
   const updatePersonalRecord = reactExports.useCallback(
     (prId, patch) => {
       updateActiveUser((user) => ({
@@ -22047,953 +23270,13 @@ function useApiceStore() {
     loadDemoData,
     clearDemoData,
     exportBackupJson,
-    importBackupJson
-  };
-}
-var module$1 = {};
-(function main(global, module, isWorker, workerSize) {
-  var canUseWorker = !!(global.Worker && global.Blob && global.Promise && global.OffscreenCanvas && global.OffscreenCanvasRenderingContext2D && global.HTMLCanvasElement && global.HTMLCanvasElement.prototype.transferControlToOffscreen && global.URL && global.URL.createObjectURL);
-  var canUsePaths = typeof Path2D === "function" && typeof DOMMatrix === "function";
-  var canDrawBitmap = function() {
-    if (!global.OffscreenCanvas) {
-      return false;
-    }
-    try {
-      var canvas = new OffscreenCanvas(1, 1);
-      var ctx = canvas.getContext("2d");
-      ctx.fillRect(0, 0, 1, 1);
-      var bitmap = canvas.transferToImageBitmap();
-      ctx.createPattern(bitmap, "no-repeat");
-    } catch (e) {
-      return false;
-    }
-    return true;
-  }();
-  function noop2() {
-  }
-  function promise(func) {
-    var ModulePromise = module.exports.Promise;
-    var Prom = ModulePromise !== void 0 ? ModulePromise : global.Promise;
-    if (typeof Prom === "function") {
-      return new Prom(func);
-    }
-    func(noop2, noop2);
-    return null;
-  }
-  var bitmapMapper = /* @__PURE__ */ function(skipTransform, map) {
-    return {
-      transform: function(bitmap) {
-        if (skipTransform) {
-          return bitmap;
-        }
-        if (map.has(bitmap)) {
-          return map.get(bitmap);
-        }
-        var canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-        var ctx = canvas.getContext("2d");
-        ctx.drawImage(bitmap, 0, 0);
-        map.set(bitmap, canvas);
-        return canvas;
-      },
-      clear: function() {
-        map.clear();
-      }
-    };
-  }(canDrawBitmap, /* @__PURE__ */ new Map());
-  var raf = function() {
-    var TIME = Math.floor(1e3 / 60);
-    var frame2, cancel;
-    var frames = {};
-    var lastFrameTime = 0;
-    if (typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function") {
-      frame2 = function(cb2) {
-        var id2 = Math.random();
-        frames[id2] = requestAnimationFrame(function onFrame(time2) {
-          if (lastFrameTime === time2 || lastFrameTime + TIME - 1 < time2) {
-            lastFrameTime = time2;
-            delete frames[id2];
-            cb2();
-          } else {
-            frames[id2] = requestAnimationFrame(onFrame);
-          }
-        });
-        return id2;
-      };
-      cancel = function(id2) {
-        if (frames[id2]) {
-          cancelAnimationFrame(frames[id2]);
-        }
-      };
-    } else {
-      frame2 = function(cb2) {
-        return setTimeout(cb2, TIME);
-      };
-      cancel = function(timer) {
-        return clearTimeout(timer);
-      };
-    }
-    return { frame: frame2, cancel };
-  }();
-  var getWorker = /* @__PURE__ */ function() {
-    var worker;
-    var prom;
-    var resolves = {};
-    function decorate(worker2) {
-      function execute(options, callback) {
-        worker2.postMessage({ options: options || {}, callback });
-      }
-      worker2.init = function initWorker(canvas) {
-        var offscreen = canvas.transferControlToOffscreen();
-        worker2.postMessage({ canvas: offscreen }, [offscreen]);
-      };
-      worker2.fire = function fireWorker(options, size, done) {
-        if (prom) {
-          execute(options, null);
-          return prom;
-        }
-        var id2 = Math.random().toString(36).slice(2);
-        prom = promise(function(resolve) {
-          function workerDone(msg) {
-            if (msg.data.callback !== id2) {
-              return;
-            }
-            delete resolves[id2];
-            worker2.removeEventListener("message", workerDone);
-            prom = null;
-            bitmapMapper.clear();
-            done();
-            resolve();
-          }
-          worker2.addEventListener("message", workerDone);
-          execute(options, id2);
-          resolves[id2] = workerDone.bind(null, { data: { callback: id2 } });
-        });
-        return prom;
-      };
-      worker2.reset = function resetWorker() {
-        worker2.postMessage({ reset: true });
-        for (var id2 in resolves) {
-          resolves[id2]();
-          delete resolves[id2];
-        }
-      };
-    }
-    return function() {
-      if (worker) {
-        return worker;
-      }
-      if (!isWorker && canUseWorker) {
-        var code = [
-          "var CONFETTI, SIZE = {}, module = {};",
-          "(" + main.toString() + ")(this, module, true, SIZE);",
-          "onmessage = function(msg) {",
-          "  if (msg.data.options) {",
-          "    CONFETTI(msg.data.options).then(function () {",
-          "      if (msg.data.callback) {",
-          "        postMessage({ callback: msg.data.callback });",
-          "      }",
-          "    });",
-          "  } else if (msg.data.reset) {",
-          "    CONFETTI && CONFETTI.reset();",
-          "  } else if (msg.data.resize) {",
-          "    SIZE.width = msg.data.resize.width;",
-          "    SIZE.height = msg.data.resize.height;",
-          "  } else if (msg.data.canvas) {",
-          "    SIZE.width = msg.data.canvas.width;",
-          "    SIZE.height = msg.data.canvas.height;",
-          "    CONFETTI = module.exports.create(msg.data.canvas);",
-          "  }",
-          "}"
-        ].join("\n");
-        try {
-          worker = new Worker(URL.createObjectURL(new Blob([code])));
-        } catch (e) {
-          typeof console !== "undefined" && typeof console.warn === "function" ? console.warn("🎊 Could not load worker", e) : null;
-          return null;
-        }
-        decorate(worker);
-      }
-      return worker;
-    };
-  }();
-  var defaults = {
-    particleCount: 50,
-    angle: 90,
-    spread: 45,
-    startVelocity: 45,
-    decay: 0.9,
-    gravity: 1,
-    drift: 0,
-    ticks: 200,
-    x: 0.5,
-    y: 0.5,
-    shapes: ["square", "circle"],
-    zIndex: 100,
-    colors: [
-      "#26ccff",
-      "#a25afd",
-      "#ff5e7e",
-      "#88ff5a",
-      "#fcff42",
-      "#ffa62d",
-      "#ff36ff"
-    ],
-    // probably should be true, but back-compat
-    disableForReducedMotion: false,
-    scalar: 1
-  };
-  function convert(val, transform) {
-    return transform ? transform(val) : val;
-  }
-  function isOk(val) {
-    return !(val === null || val === void 0);
-  }
-  function prop(options, name, transform) {
-    return convert(
-      options && isOk(options[name]) ? options[name] : defaults[name],
-      transform
-    );
-  }
-  function onlyPositiveInt(number2) {
-    return number2 < 0 ? 0 : Math.floor(number2);
-  }
-  function randomInt(min, max) {
-    return Math.floor(Math.random() * (max - min)) + min;
-  }
-  function toDecimal(str) {
-    return parseInt(str, 16);
-  }
-  function colorsToRgb(colors) {
-    return colors.map(hexToRgb);
-  }
-  function hexToRgb(str) {
-    var val = String(str).replace(/[^0-9a-f]/gi, "");
-    if (val.length < 6) {
-      val = val[0] + val[0] + val[1] + val[1] + val[2] + val[2];
-    }
-    return {
-      r: toDecimal(val.substring(0, 2)),
-      g: toDecimal(val.substring(2, 4)),
-      b: toDecimal(val.substring(4, 6))
-    };
-  }
-  function getOrigin(options) {
-    var origin = prop(options, "origin", Object);
-    origin.x = prop(origin, "x", Number);
-    origin.y = prop(origin, "y", Number);
-    return origin;
-  }
-  function setCanvasWindowSize(canvas) {
-    canvas.width = document.documentElement.clientWidth;
-    canvas.height = document.documentElement.clientHeight;
-  }
-  function setCanvasRectSize(canvas) {
-    var rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width;
-    canvas.height = rect.height;
-  }
-  function getCanvas(zIndex) {
-    var canvas = document.createElement("canvas");
-    canvas.style.position = "fixed";
-    canvas.style.top = "0px";
-    canvas.style.left = "0px";
-    canvas.style.pointerEvents = "none";
-    canvas.style.zIndex = zIndex;
-    return canvas;
-  }
-  function ellipse(context, x2, y2, radiusX, radiusY, rotation, startAngle, endAngle, antiClockwise) {
-    context.save();
-    context.translate(x2, y2);
-    context.rotate(rotation);
-    context.scale(radiusX, radiusY);
-    context.arc(0, 0, 1, startAngle, endAngle, antiClockwise);
-    context.restore();
-  }
-  function randomPhysics(opts) {
-    var radAngle = opts.angle * (Math.PI / 180);
-    var radSpread = opts.spread * (Math.PI / 180);
-    return {
-      x: opts.x,
-      y: opts.y,
-      wobble: Math.random() * 10,
-      wobbleSpeed: Math.min(0.11, Math.random() * 0.1 + 0.05),
-      velocity: opts.startVelocity * 0.5 + Math.random() * opts.startVelocity,
-      angle2D: -radAngle + (0.5 * radSpread - Math.random() * radSpread),
-      tiltAngle: (Math.random() * (0.75 - 0.25) + 0.25) * Math.PI,
-      color: opts.color,
-      shape: opts.shape,
-      tick: 0,
-      totalTicks: opts.ticks,
-      decay: opts.decay,
-      drift: opts.drift,
-      random: Math.random() + 2,
-      tiltSin: 0,
-      tiltCos: 0,
-      wobbleX: 0,
-      wobbleY: 0,
-      gravity: opts.gravity * 3,
-      ovalScalar: 0.6,
-      scalar: opts.scalar,
-      flat: opts.flat
-    };
-  }
-  function updateFetti(context, fetti) {
-    fetti.x += Math.cos(fetti.angle2D) * fetti.velocity + fetti.drift;
-    fetti.y += Math.sin(fetti.angle2D) * fetti.velocity + fetti.gravity;
-    fetti.velocity *= fetti.decay;
-    if (fetti.flat) {
-      fetti.wobble = 0;
-      fetti.wobbleX = fetti.x + 10 * fetti.scalar;
-      fetti.wobbleY = fetti.y + 10 * fetti.scalar;
-      fetti.tiltSin = 0;
-      fetti.tiltCos = 0;
-      fetti.random = 1;
-    } else {
-      fetti.wobble += fetti.wobbleSpeed;
-      fetti.wobbleX = fetti.x + 10 * fetti.scalar * Math.cos(fetti.wobble);
-      fetti.wobbleY = fetti.y + 10 * fetti.scalar * Math.sin(fetti.wobble);
-      fetti.tiltAngle += 0.1;
-      fetti.tiltSin = Math.sin(fetti.tiltAngle);
-      fetti.tiltCos = Math.cos(fetti.tiltAngle);
-      fetti.random = Math.random() + 2;
-    }
-    var progress2 = fetti.tick++ / fetti.totalTicks;
-    var x1 = fetti.x + fetti.random * fetti.tiltCos;
-    var y1 = fetti.y + fetti.random * fetti.tiltSin;
-    var x2 = fetti.wobbleX + fetti.random * fetti.tiltCos;
-    var y2 = fetti.wobbleY + fetti.random * fetti.tiltSin;
-    context.fillStyle = "rgba(" + fetti.color.r + ", " + fetti.color.g + ", " + fetti.color.b + ", " + (1 - progress2) + ")";
-    context.beginPath();
-    if (canUsePaths && fetti.shape.type === "path" && typeof fetti.shape.path === "string" && Array.isArray(fetti.shape.matrix)) {
-      context.fill(transformPath2D(
-        fetti.shape.path,
-        fetti.shape.matrix,
-        fetti.x,
-        fetti.y,
-        Math.abs(x2 - x1) * 0.1,
-        Math.abs(y2 - y1) * 0.1,
-        Math.PI / 10 * fetti.wobble
-      ));
-    } else if (fetti.shape.type === "bitmap") {
-      var rotation = Math.PI / 10 * fetti.wobble;
-      var scaleX2 = Math.abs(x2 - x1) * 0.1;
-      var scaleY2 = Math.abs(y2 - y1) * 0.1;
-      var width = fetti.shape.bitmap.width * fetti.scalar;
-      var height = fetti.shape.bitmap.height * fetti.scalar;
-      var matrix = new DOMMatrix([
-        Math.cos(rotation) * scaleX2,
-        Math.sin(rotation) * scaleX2,
-        -Math.sin(rotation) * scaleY2,
-        Math.cos(rotation) * scaleY2,
-        fetti.x,
-        fetti.y
-      ]);
-      matrix.multiplySelf(new DOMMatrix(fetti.shape.matrix));
-      var pattern = context.createPattern(bitmapMapper.transform(fetti.shape.bitmap), "no-repeat");
-      pattern.setTransform(matrix);
-      context.globalAlpha = 1 - progress2;
-      context.fillStyle = pattern;
-      context.fillRect(
-        fetti.x - width / 2,
-        fetti.y - height / 2,
-        width,
-        height
-      );
-      context.globalAlpha = 1;
-    } else if (fetti.shape === "circle") {
-      context.ellipse ? context.ellipse(fetti.x, fetti.y, Math.abs(x2 - x1) * fetti.ovalScalar, Math.abs(y2 - y1) * fetti.ovalScalar, Math.PI / 10 * fetti.wobble, 0, 2 * Math.PI) : ellipse(context, fetti.x, fetti.y, Math.abs(x2 - x1) * fetti.ovalScalar, Math.abs(y2 - y1) * fetti.ovalScalar, Math.PI / 10 * fetti.wobble, 0, 2 * Math.PI);
-    } else if (fetti.shape === "star") {
-      var rot = Math.PI / 2 * 3;
-      var innerRadius = 4 * fetti.scalar;
-      var outerRadius = 8 * fetti.scalar;
-      var x3 = fetti.x;
-      var y3 = fetti.y;
-      var spikes = 5;
-      var step = Math.PI / spikes;
-      while (spikes--) {
-        x3 = fetti.x + Math.cos(rot) * outerRadius;
-        y3 = fetti.y + Math.sin(rot) * outerRadius;
-        context.lineTo(x3, y3);
-        rot += step;
-        x3 = fetti.x + Math.cos(rot) * innerRadius;
-        y3 = fetti.y + Math.sin(rot) * innerRadius;
-        context.lineTo(x3, y3);
-        rot += step;
-      }
-    } else {
-      context.moveTo(Math.floor(fetti.x), Math.floor(fetti.y));
-      context.lineTo(Math.floor(fetti.wobbleX), Math.floor(y1));
-      context.lineTo(Math.floor(x2), Math.floor(y2));
-      context.lineTo(Math.floor(x1), Math.floor(fetti.wobbleY));
-    }
-    context.closePath();
-    context.fill();
-    return fetti.tick < fetti.totalTicks;
-  }
-  function animate(canvas, fettis, resizer, size, done) {
-    var animatingFettis = fettis.slice();
-    var context = canvas.getContext("2d");
-    var animationFrame;
-    var destroy;
-    var prom = promise(function(resolve) {
-      function onDone() {
-        animationFrame = destroy = null;
-        context.clearRect(0, 0, size.width, size.height);
-        bitmapMapper.clear();
-        done();
-        resolve();
-      }
-      function update() {
-        if (isWorker && !(size.width === workerSize.width && size.height === workerSize.height)) {
-          size.width = canvas.width = workerSize.width;
-          size.height = canvas.height = workerSize.height;
-        }
-        if (!size.width && !size.height) {
-          resizer(canvas);
-          size.width = canvas.width;
-          size.height = canvas.height;
-        }
-        context.clearRect(0, 0, size.width, size.height);
-        animatingFettis = animatingFettis.filter(function(fetti) {
-          return updateFetti(context, fetti);
-        });
-        if (animatingFettis.length) {
-          animationFrame = raf.frame(update);
-        } else {
-          onDone();
-        }
-      }
-      animationFrame = raf.frame(update);
-      destroy = onDone;
-    });
-    return {
-      addFettis: function(fettis2) {
-        animatingFettis = animatingFettis.concat(fettis2);
-        return prom;
-      },
-      canvas,
-      promise: prom,
-      reset: function() {
-        if (animationFrame) {
-          raf.cancel(animationFrame);
-        }
-        if (destroy) {
-          destroy();
-        }
-      }
-    };
-  }
-  function confettiCannon(canvas, globalOpts) {
-    var isLibCanvas = !canvas;
-    var allowResize = !!prop(globalOpts || {}, "resize");
-    var hasResizeEventRegistered = false;
-    var globalDisableForReducedMotion = prop(globalOpts, "disableForReducedMotion", Boolean);
-    var shouldUseWorker = canUseWorker && !!prop(globalOpts || {}, "useWorker");
-    var worker = shouldUseWorker ? getWorker() : null;
-    var resizer = isLibCanvas ? setCanvasWindowSize : setCanvasRectSize;
-    var initialized = canvas && worker ? !!canvas.__confetti_initialized : false;
-    var preferLessMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion)").matches;
-    var animationObj;
-    function fireLocal(options, size, done) {
-      var particleCount = prop(options, "particleCount", onlyPositiveInt);
-      var angle = prop(options, "angle", Number);
-      var spread = prop(options, "spread", Number);
-      var startVelocity = prop(options, "startVelocity", Number);
-      var decay = prop(options, "decay", Number);
-      var gravity = prop(options, "gravity", Number);
-      var drift = prop(options, "drift", Number);
-      var colors = prop(options, "colors", colorsToRgb);
-      var ticks = prop(options, "ticks", Number);
-      var shapes = prop(options, "shapes");
-      var scalar = prop(options, "scalar");
-      var flat = !!prop(options, "flat");
-      var origin = getOrigin(options);
-      var temp = particleCount;
-      var fettis = [];
-      var startX = canvas.width * origin.x;
-      var startY = canvas.height * origin.y;
-      while (temp--) {
-        fettis.push(
-          randomPhysics({
-            x: startX,
-            y: startY,
-            angle,
-            spread,
-            startVelocity,
-            color: colors[temp % colors.length],
-            shape: shapes[randomInt(0, shapes.length)],
-            ticks,
-            decay,
-            gravity,
-            drift,
-            scalar,
-            flat
-          })
-        );
-      }
-      if (animationObj) {
-        return animationObj.addFettis(fettis);
-      }
-      animationObj = animate(canvas, fettis, resizer, size, done);
-      return animationObj.promise;
-    }
-    function fire(options) {
-      var disableForReducedMotion = globalDisableForReducedMotion || prop(options, "disableForReducedMotion", Boolean);
-      var zIndex = prop(options, "zIndex", Number);
-      if (disableForReducedMotion && preferLessMotion) {
-        return promise(function(resolve) {
-          resolve();
-        });
-      }
-      if (isLibCanvas && animationObj) {
-        canvas = animationObj.canvas;
-      } else if (isLibCanvas && !canvas) {
-        canvas = getCanvas(zIndex);
-        document.body.appendChild(canvas);
-      }
-      if (allowResize && !initialized) {
-        resizer(canvas);
-      }
-      var size = {
-        width: canvas.width,
-        height: canvas.height
-      };
-      if (worker && !initialized) {
-        worker.init(canvas);
-      }
-      initialized = true;
-      if (worker) {
-        canvas.__confetti_initialized = true;
-      }
-      function onResize() {
-        if (worker) {
-          var obj = {
-            getBoundingClientRect: function() {
-              if (!isLibCanvas) {
-                return canvas.getBoundingClientRect();
-              }
-            }
-          };
-          resizer(obj);
-          worker.postMessage({
-            resize: {
-              width: obj.width,
-              height: obj.height
-            }
-          });
-          return;
-        }
-        size.width = size.height = null;
-      }
-      function done() {
-        animationObj = null;
-        if (allowResize) {
-          hasResizeEventRegistered = false;
-          global.removeEventListener("resize", onResize);
-        }
-        if (isLibCanvas && canvas) {
-          if (document.body.contains(canvas)) {
-            document.body.removeChild(canvas);
-          }
-          canvas = null;
-          initialized = false;
-        }
-      }
-      if (allowResize && !hasResizeEventRegistered) {
-        hasResizeEventRegistered = true;
-        global.addEventListener("resize", onResize, false);
-      }
-      if (worker) {
-        return worker.fire(options, size, done);
-      }
-      return fireLocal(options, size, done);
-    }
-    fire.reset = function() {
-      if (worker) {
-        worker.reset();
-      }
-      if (animationObj) {
-        animationObj.reset();
-      }
-    };
-    return fire;
-  }
-  var defaultFire;
-  function getDefaultFire() {
-    if (!defaultFire) {
-      defaultFire = confettiCannon(null, { useWorker: true, resize: true });
-    }
-    return defaultFire;
-  }
-  function transformPath2D(pathString, pathMatrix, x2, y2, scaleX2, scaleY2, rotation) {
-    var path2d = new Path2D(pathString);
-    var t1 = new Path2D();
-    t1.addPath(path2d, new DOMMatrix(pathMatrix));
-    var t2 = new Path2D();
-    t2.addPath(t1, new DOMMatrix([
-      Math.cos(rotation) * scaleX2,
-      Math.sin(rotation) * scaleX2,
-      -Math.sin(rotation) * scaleY2,
-      Math.cos(rotation) * scaleY2,
-      x2,
-      y2
-    ]));
-    return t2;
-  }
-  function shapeFromPath(pathData) {
-    if (!canUsePaths) {
-      throw new Error("path confetti are not supported in this browser");
-    }
-    var path, matrix;
-    if (typeof pathData === "string") {
-      path = pathData;
-    } else {
-      path = pathData.path;
-      matrix = pathData.matrix;
-    }
-    var path2d = new Path2D(path);
-    var tempCanvas = document.createElement("canvas");
-    var tempCtx = tempCanvas.getContext("2d");
-    if (!matrix) {
-      var maxSize = 1e3;
-      var minX = maxSize;
-      var minY = maxSize;
-      var maxX = 0;
-      var maxY = 0;
-      var width, height;
-      for (var x2 = 0; x2 < maxSize; x2 += 2) {
-        for (var y2 = 0; y2 < maxSize; y2 += 2) {
-          if (tempCtx.isPointInPath(path2d, x2, y2, "nonzero")) {
-            minX = Math.min(minX, x2);
-            minY = Math.min(minY, y2);
-            maxX = Math.max(maxX, x2);
-            maxY = Math.max(maxY, y2);
-          }
-        }
-      }
-      width = maxX - minX;
-      height = maxY - minY;
-      var maxDesiredSize = 10;
-      var scale2 = Math.min(maxDesiredSize / width, maxDesiredSize / height);
-      matrix = [
-        scale2,
-        0,
-        0,
-        scale2,
-        -Math.round(width / 2 + minX) * scale2,
-        -Math.round(height / 2 + minY) * scale2
-      ];
-    }
-    return {
-      type: "path",
-      path,
-      matrix
-    };
-  }
-  function shapeFromText(textData) {
-    var text, scalar = 1, color2 = "#000000", fontFamily = '"Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", "EmojiOne Color", "Android Emoji", "Twemoji Mozilla", "system emoji", sans-serif';
-    if (typeof textData === "string") {
-      text = textData;
-    } else {
-      text = textData.text;
-      scalar = "scalar" in textData ? textData.scalar : scalar;
-      fontFamily = "fontFamily" in textData ? textData.fontFamily : fontFamily;
-      color2 = "color" in textData ? textData.color : color2;
-    }
-    var fontSize = 10 * scalar;
-    var font = "" + fontSize + "px " + fontFamily;
-    var canvas = new OffscreenCanvas(fontSize, fontSize);
-    var ctx = canvas.getContext("2d");
-    ctx.font = font;
-    var size = ctx.measureText(text);
-    var width = Math.ceil(size.actualBoundingBoxRight + size.actualBoundingBoxLeft);
-    var height = Math.ceil(size.actualBoundingBoxAscent + size.actualBoundingBoxDescent);
-    var padding = 2;
-    var x2 = size.actualBoundingBoxLeft + padding;
-    var y2 = size.actualBoundingBoxAscent + padding;
-    width += padding + padding;
-    height += padding + padding;
-    canvas = new OffscreenCanvas(width, height);
-    ctx = canvas.getContext("2d");
-    ctx.font = font;
-    ctx.fillStyle = color2;
-    ctx.fillText(text, x2, y2);
-    var scale2 = 1 / scalar;
-    return {
-      type: "bitmap",
-      // TODO these probably need to be transfered for workers
-      bitmap: canvas.transferToImageBitmap(),
-      matrix: [scale2, 0, 0, scale2, -width * scale2 / 2, -height * scale2 / 2]
-    };
-  }
-  module.exports = function() {
-    return getDefaultFire().apply(this, arguments);
-  };
-  module.exports.reset = function() {
-    getDefaultFire().reset();
-  };
-  module.exports.create = confettiCannon;
-  module.exports.shapeFromPath = shapeFromPath;
-  module.exports.shapeFromText = shapeFromText;
-})(function() {
-  if (typeof window !== "undefined") {
-    return window;
-  }
-  if (typeof self !== "undefined") {
-    return self;
-  }
-  return this || {};
-}(), module$1, false);
-const confetti = module$1.exports;
-module$1.exports.create;
-const SETTINGS_STORAGE_KEY = "apice_app_settings_v1";
-const SETTINGS_EVENT_NAME = "apice-app-settings-changed";
-const DEFAULT_APP_SETTINGS = {
-  soundsEnabled: true,
-  vibrationEnabled: true,
-  predictionEnabled: true,
-  bossSoundsEnabled: true,
-  victorySoundsEnabled: true,
-  damageSoundsEnabled: true,
-  bossAnimationsEnabled: true,
-  bossAngryNotifsEnabled: true
-};
-function getAppSettings() {
-  if (typeof window === "undefined") return { ...DEFAULT_APP_SETTINGS };
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_APP_SETTINGS };
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_APP_SETTINGS,
-      ...parsed
-    };
-  } catch {
-    return { ...DEFAULT_APP_SETTINGS };
-  }
-}
-function saveAppSettings(next) {
-  const safe = {
-    ...DEFAULT_APP_SETTINGS,
-    ...next
-  };
-  if (typeof window !== "undefined") {
-    try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(safe));
-      window.dispatchEvent(
-        new CustomEvent(SETTINGS_EVENT_NAME, { detail: safe })
-      );
-    } catch {
-    }
-  }
-  return safe;
-}
-function updateAppSettings(patch) {
-  const curr = getAppSettings();
-  return saveAppSettings({ ...curr, ...patch });
-}
-function resetAppSettings() {
-  return saveAppSettings({ ...DEFAULT_APP_SETTINGS });
-}
-function useAppSettings() {
-  const [settings, setSettings] = reactExports.useState(() => getAppSettings());
-  reactExports.useEffect(() => {
-    const handler = (e) => {
-      const custom = e;
-      if (custom.detail) {
-        setSettings(custom.detail);
-      } else {
-        setSettings(getAppSettings());
-      }
-    };
-    const storageHandler = (e) => {
-      if (e.key === SETTINGS_STORAGE_KEY) {
-        setSettings(getAppSettings());
-      }
-    };
-    window.addEventListener(SETTINGS_EVENT_NAME, handler);
-    window.addEventListener("storage", storageHandler);
-    return () => {
-      window.removeEventListener(SETTINGS_EVENT_NAME, handler);
-      window.removeEventListener("storage", storageHandler);
-    };
-  }, []);
-  const updateSettings = reactExports.useCallback((patch) => {
-    setSettings(updateAppSettings(patch));
-  }, []);
-  const restoreDefaults = reactExports.useCallback(() => {
-    setSettings(resetAppSettings());
-  }, []);
-  return {
-    settings,
-    updateSettings,
-    restoreDefaults
-  };
-}
-let sharedAudioCtx = null;
-const MASTER_VOLUME = 0.5;
-function getAudioContext() {
-  if (typeof window === "undefined") return null;
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!sharedAudioCtx) {
-      sharedAudioCtx = new AudioCtx();
-    }
-    if (sharedAudioCtx.state === "suspended") {
-      void sharedAudioCtx.resume();
-    }
-    return sharedAudioCtx;
-  } catch {
-    return null;
-  }
-}
-function canPlayCategory(category) {
-  const settings = getAppSettings();
-  if (!settings.soundsEnabled) return false;
-  if (category === "boss") return settings.bossSoundsEnabled;
-  if (category === "victory") return settings.victorySoundsEnabled;
-  if (category === "damage") return settings.damageSoundsEnabled;
-  return true;
-}
-function playMissionDing() {
-  if (!canPlayCategory("general")) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  try {
-    const now2 = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(880, now2);
-    osc.frequency.exponentialRampToValueAtTime(1318.5, now2 + 0.08);
-    gain.gain.setValueAtTime(1e-3, now2);
-    gain.gain.linearRampToValueAtTime(0.14 * MASTER_VOLUME, now2 + 0.015);
-    gain.gain.exponentialRampToValueAtTime(1e-4, now2 + 0.22);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now2);
-    osc.stop(now2 + 0.24);
-  } catch {
-  }
-}
-function playBossClickGrowl() {
-  if (!canPlayCategory("boss")) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  try {
-    const now2 = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const filter2 = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(96, now2);
-    osc.frequency.linearRampToValueAtTime(64, now2 + 0.24);
-    filter2.type = "lowpass";
-    filter2.frequency.setValueAtTime(280, now2);
-    gain.gain.setValueAtTime(1e-3, now2);
-    gain.gain.linearRampToValueAtTime(0.14 * MASTER_VOLUME, now2 + 0.04);
-    gain.gain.exponentialRampToValueAtTime(1e-4, now2 + 0.26);
-    osc.connect(filter2);
-    filter2.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now2);
-    osc.stop(now2 + 0.28);
-  } catch {
-  }
-}
-function playAchievementChime() {
-  if (!canPlayCategory("victory")) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  try {
-    const notes = [659.25, 880, 1174.66];
-    const now2 = ctx.currentTime;
-    notes.forEach((freq, idx) => {
-      const start = now2 + idx * 0.07;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(1e-3, start);
-      gain.gain.linearRampToValueAtTime(0.16 * MASTER_VOLUME, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(1e-4, start + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.3);
-    });
-  } catch {
-  }
-}
-function fireGoldConfetti() {
-  try {
-    const colors = ["#FBBF24", "#FDE68A", "#F59E0B", "#FFFBEB"];
-    confetti({
-      particleCount: 80,
-      spread: 85,
-      origin: { y: 0.6 },
-      colors,
-      zIndex: 9999,
-      disableForReducedMotion: true
-    });
-    setTimeout(() => {
-      confetti({
-        particleCount: 55,
-        angle: 60,
-        spread: 60,
-        origin: { x: 0.05, y: 0.65 },
-        colors,
-        zIndex: 9999,
-        disableForReducedMotion: true
-      });
-      confetti({
-        particleCount: 55,
-        angle: 120,
-        spread: 60,
-        origin: { x: 0.95, y: 0.65 },
-        colors,
-        zIndex: 9999,
-        disableForReducedMotion: true
-      });
-    }, 180);
-  } catch {
-  }
-}
-function fireLevelUpConfetti() {
-  let stopped = false;
-  try {
-    const colors = ["#438DFF", "#82B6FF", "#FBBF24", "#FDE68A", "#EAF1FF"];
-    const end = Date.now() + 1900;
-    const frame2 = () => {
-      if (stopped) return;
-      confetti({
-        particleCount: 4,
-        angle: 60,
-        spread: 58,
-        origin: { x: 0, y: 0.55 },
-        colors,
-        zIndex: 9999,
-        disableForReducedMotion: true
-      });
-      confetti({
-        particleCount: 4,
-        angle: 120,
-        spread: 58,
-        origin: { x: 1, y: 0.55 },
-        colors,
-        zIndex: 9999,
-        disableForReducedMotion: true
-      });
-      if (Date.now() < end) {
-        requestAnimationFrame(frame2);
-      }
-    };
-    frame2();
-  } catch {
-  }
-  return () => {
-    stopped = true;
+    importBackupJson,
+    bossHit,
+    critFlashAt,
+    recordUnlockPopup,
+    dismissRecordUnlockPopup,
+    logQuickWorkout,
+    logDetailedWorkout
   };
 }
 const PARTICLES = [
@@ -23102,6 +23385,309 @@ const AchievementUnlockBanner = ({
     achievement.id
   ) });
 };
+const MONTH_NAMES$1 = [
+  "Janeiro",
+  "Fevereiro",
+  "Março",
+  "Abril",
+  "Maio",
+  "Junho",
+  "Julho",
+  "Agosto",
+  "Setembro",
+  "Outubro",
+  "Novembro",
+  "Dezembro"
+];
+const WEEKDAYS$1 = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const FireCalendar = ({ user }) => {
+  const todayISO = getTodayISO();
+  const [todayYear, todayMonth] = todayISO.split("-").map(Number);
+  const [viewYear, setViewYear] = reactExports.useState(todayYear);
+  const [viewMonth, setViewMonth] = reactExports.useState(todayMonth - 1);
+  const [selectedDayISO, setSelectedDayISO] = reactExports.useState(null);
+  const handlePrevMonth = () => {
+    setViewMonth((m2) => {
+      if (m2 === 0) {
+        setViewYear((y2) => y2 - 1);
+        return 11;
+      }
+      return m2 - 1;
+    });
+  };
+  const handleNextMonth = () => {
+    setViewMonth((m2) => {
+      if (m2 === 11) {
+        setViewYear((y2) => y2 + 1);
+        return 0;
+      }
+      return m2 + 1;
+    });
+  };
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
+  const {
+    workoutLog,
+    workoutsByDate,
+    missionsCountByDate,
+    bossDamageByDate,
+    bossDefeatedSet,
+    currentStreak
+  } = reactExports.useMemo(() => {
+    var _a2, _b;
+    const wLog = {};
+    const wByDate = /* @__PURE__ */ new Map();
+    for (const wk2 of user.workouts) {
+      wLog[wk2.date] = (wLog[wk2.date] ?? 0) + 1;
+      const arr = wByDate.get(wk2.date) ?? [];
+      arr.push(wk2);
+      wByDate.set(wk2.date, arr);
+    }
+    const mByDate = /* @__PURE__ */ new Map();
+    for (const task of user.tasks) {
+      for (const d of task.completedDates) {
+        mByDate.set(d, (mByDate.get(d) ?? 0) + 1);
+      }
+    }
+    const bossDmg = {
+      ...((_a2 = user.weeklyBoss) == null ? void 0 : _a2.damageByDate) ?? {}
+    };
+    const defeatedSet = new Set(user.bossDefeatedDates ?? []);
+    if (((_b = user.weeklyBoss) == null ? void 0 : _b.status) === "defeated" && user.weeklyBoss.defeatedAtDate) {
+      defeatedSet.add(user.weeklyBoss.defeatedAtDate);
+    }
+    const curr = computeStreak(wLog, todayISO);
+    return {
+      workoutLog: wLog,
+      workoutsByDate: wByDate,
+      missionsCountByDate: mByDate,
+      bossDamageByDate: bossDmg,
+      bossDefeatedSet: defeatedSet,
+      currentStreak: curr
+    };
+  }, [user.workouts, user.tasks, user.weeklyBoss, user.bossDefeatedDates, todayISO]);
+  const cells = [];
+  for (let i = 0; i < firstDayOfWeek; i++) {
+    cells.push({ dayNum: null, dateISO: null });
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const mStr = String(viewMonth + 1).padStart(2, "0");
+    const dStr = String(d).padStart(2, "0");
+    cells.push({ dayNum: d, dateISO: `${viewYear}-${mStr}-${dStr}` });
+  }
+  const selectedSummary = reactExports.useMemo(() => {
+    if (!selectedDayISO) return null;
+    const [, m2, d] = selectedDayISO.split("-");
+    const dayLabel = `${d}/${m2}`;
+    const workouts = workoutsByDate.get(selectedDayISO) ?? [];
+    const missionsCount = missionsCountByDate.get(selectedDayISO) ?? 0;
+    const bossDmg = bossDamageByDate[selectedDayISO] ?? 0;
+    const killedBoss = bossDefeatedSet.has(selectedDayISO);
+    const workoutLabel = workouts.length > 0 ? workouts.map((w2) => {
+      if (w2.activityName && w2.metricValue && w2.metricUnit) {
+        return `${w2.activityName} ${w2.metricValue} ${w2.metricUnit}`;
+      }
+      return `${w2.type} (${w2.durationMinutes} min)`;
+    }).join(", ") : "Nenhum treino registrado";
+    const parts = [workoutLabel];
+    if (missionsCount > 0) {
+      parts.push(`${missionsCount} ${missionsCount === 1 ? "missão" : "missões"}`);
+    }
+    if (bossDmg > 0) {
+      parts.push(`Dano no Boss -${bossDmg} HP`);
+    }
+    if (killedBoss) {
+      parts.push("👑 Boss derrotado!");
+    }
+    return {
+      dayLabel,
+      fullLine: `Dia ${dayLabel}: ${parts.join(" + ")}`
+    };
+  }, [
+    selectedDayISO,
+    workoutsByDate,
+    missionsCountByDate,
+    bossDamageByDate,
+    bossDefeatedSet
+  ]);
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    "section",
+    {
+      "aria-label": "Calendário de Fogo",
+      className: "rounded-2xl border border-[#1D3E73]/30 bg-[#0D1E38]/60 p-3.5 sm:p-4 space-y-2.5",
+      children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-center gap-2", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              onClick: handlePrevMonth,
+              "aria-label": "Mês anterior",
+              className: "p-1 text-[#8CA8D4] hover:text-white transition-colors flex items-center justify-center",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronLeft, { className: "w-4 h-4" })
+            }
+          ),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-display text-base font-bold text-[#EAF1FF] tracking-tight min-w-[100px] text-center select-none", children: MONTH_NAMES$1[viewMonth] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              onClick: handleNextMonth,
+              "aria-label": "Próximo mês",
+              className: "p-1 text-[#8CA8D4] hover:text-white transition-colors flex items-center justify-center",
+              children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { className: "w-4 h-4" })
+            }
+          )
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs font-semibold text-[#82B6FF] text-center", children: [
+          "🔥 Sequência: ",
+          currentStreak,
+          " ",
+          currentStreak === 1 ? "dia" : "dias"
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "max-w-xs sm:max-w-sm mx-auto space-y-1.5", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-7 gap-1.5 text-center text-[10px] font-semibold text-[#8CA8D4]", children: WEEKDAYS$1.map((wd2) => /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "py-0.5", children: wd2 }, wd2)) }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-7 gap-1.5", children: cells.map((cell, idx) => {
+            if (!cell.dayNum || !cell.dateISO) {
+              return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "aspect-square" }, `empty-${idx}`);
+            }
+            const dateISO = cell.dateISO;
+            const isToday = dateISO === todayISO;
+            const isFuture = dateISO > todayISO;
+            const isPast = dateISO < todayISO;
+            const trained = (workoutLog[dateISO] ?? 0) > 0;
+            const killedBoss = bossDefeatedSet.has(dateISO);
+            const missed = isPast && !trained && !killedBoss;
+            const isSelected = selectedDayISO === dateISO;
+            let tileClasses = "bg-white/[0.02] border border-white/[0.04] text-[#8CA8D4]/20 cursor-default";
+            if (killedBoss) {
+              tileClasses = "bg-gradient-to-br from-amber-500 to-yellow-600 text-slate-950";
+            } else if (trained) {
+              tileClasses = "bg-[#163868] text-white hover:bg-[#1E457F] border-0";
+            } else if (missed) {
+              tileClasses = "bg-rose-950/40 border border-rose-500/30 text-rose-300";
+            } else if (isToday) {
+              tileClasses = "bg-[#081426] border border-[#23487C] text-[#EAF1FF]";
+            }
+            const selectedClasses = isSelected ? "ring-1 ring-white border-white" : "";
+            return /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                onClick: () => {
+                  setSelectedDayISO(isSelected ? null : dateISO);
+                },
+                className: `aspect-square rounded-lg flex flex-col items-center justify-center p-0.5 text-xs font-mono-num relative transition-all ${tileClasses} ${selectedClasses}`,
+                children: killedBoss ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-xs leading-none", title: "Matou Boss", children: "👑" }) : missed ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] font-bold text-rose-400 leading-none", children: "✕" }) : trained ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col items-center justify-center leading-none", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(Flame, { className: "w-3 h-3 text-white fill-white shrink-0" }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-bold text-[10px] text-white mt-0.5", children: cell.dayNum })
+                ] }) : (
+                  // 4. Sem texto "HOJE" dentro, só o número
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "span",
+                    {
+                      className: `text-[10px] ${isFuture ? "text-white/20" : "font-semibold text-[#8CA8D4]"}`,
+                      children: cell.dayNum
+                    }
+                  )
+                )
+              },
+              dateISO
+            );
+          }) })
+        ] }),
+        selectedSummary && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-[#1D3E73] bg-[#081426] px-3 py-2 flex items-center justify-between gap-2 text-xs max-w-xs sm:max-w-sm mx-auto", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-medium text-[#EAF1FF] truncate text-[11px]", children: selectedSummary.fullLine }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "button",
+            {
+              type: "button",
+              onClick: () => setSelectedDayISO(null),
+              className: "text-[#82B6FF] hover:text-white font-bold shrink-0 text-xs px-1",
+              children: "✕"
+            }
+          )
+        ] })
+      ]
+    }
+  );
+};
+const StreakWidget = ({
+  consistencyLog,
+  isCheckedInToday
+}) => {
+  const todayISO = getTodayISO();
+  const streak = computeStreak(consistencyLog, todayISO);
+  const prevCheckedRef = reactExports.useRef(Boolean(isCheckedInToday));
+  const [shouldJump, setShouldJump] = reactExports.useState(false);
+  reactExports.useEffect(() => {
+    const nowChecked = Boolean(isCheckedInToday);
+    if (!prevCheckedRef.current && nowChecked) {
+      setShouldJump(true);
+      const t2 = setTimeout(() => setShouldJump(false), 700);
+      prevCheckedRef.current = nowChecked;
+      return () => clearTimeout(t2);
+    }
+    prevCheckedRef.current = nowChecked;
+  }, [isCheckedInToday]);
+  const [yearStr, monthStr, dayStr] = todayISO.split("-");
+  const todayDate = new Date(Number(yearStr), Number(monthStr) - 1, Number(dayStr), 12, 0, 0);
+  const jsDay = todayDate.getDay();
+  const mondayOffset = (jsDay + 6) % 7;
+  const weekLabels = ["S", "T", "Q", "Q", "S", "S", "D"];
+  const weekDays = weekLabels.map((label, idx) => {
+    const d = new Date(todayDate);
+    d.setDate(todayDate.getDate() - mondayOffset + idx);
+    const y2 = d.getFullYear();
+    const m2 = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    const dateISO = `${y2}-${m2}-${day}`;
+    const hasDone = (consistencyLog[dateISO] ?? 0) > 0;
+    return {
+      dateISO,
+      label,
+      hasDone
+    };
+  });
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-2xl border border-[#1D3E73]/40 bg-[#0E203C] px-3.5 pt-3 pb-2.5 sm:px-4 sm:pt-3.5 sm:pb-3 space-y-2.5", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-3", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          motion.div,
+          {
+            animate: shouldJump ? { y: [0, -12, 0, -6, 0], scale: [1, 1.15, 1, 1.08, 1] } : { y: 0, scale: 1 },
+            transition: { duration: 0.6 },
+            className: "w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-orange-500/15 border border-orange-400/40 flex items-center justify-center shrink-0",
+            children: /* @__PURE__ */ jsxRuntimeExports.jsx(Flame, { className: "w-6 h-6 sm:w-7 sm:h-7 text-orange-400 fill-orange-400/20 animate-flame-sway" })
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-display text-lg sm:text-xl font-bold text-[#EAF1FF] font-mono-num", children: [
+          streak,
+          " ",
+          streak === 1 ? "dia" : "dias"
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-right text-xs font-medium leading-tight select-none", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-[#8CA8D4] font-semibold", children: [
+          streak,
+          " ",
+          streak === 1 ? "dia de fogo." : "dias de fogo."
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-[#6C85AA] text-[11px] mt-0.5", children: "O hábito tá criando raiz." })
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-2 sm:gap-2.5", children: weekDays.map((d) => /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col items-center gap-1", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[10px] font-semibold text-[#8CA8D4] leading-none select-none", children: d.label }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "div",
+        {
+          className: `w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${d.hasDone ? "bg-[#2563EB] text-white" : "bg-[#081426] border border-white/[0.08]"}`,
+          children: d.hasDone && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "✓" })
+        }
+      )
+    ] }, d.dateISO)) })
+  ] });
+};
 const SIZE_CLASSES = {
   xs: "w-7 h-7 rounded-lg",
   sm: "w-9 h-9 rounded-lg",
@@ -23182,505 +23768,6 @@ const UserAvatarSkin = ({
         children: avatarTheme.avatarBadge
       }
     )
-  ] });
-};
-const MONTH_NAMES$1 = [
-  "Janeiro",
-  "Fevereiro",
-  "Março",
-  "Abril",
-  "Maio",
-  "Junho",
-  "Julho",
-  "Agosto",
-  "Setembro",
-  "Outubro",
-  "Novembro",
-  "Dezembro"
-];
-const WEEKDAYS$1 = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-function getFireHeatTier(streak) {
-  if (streak >= 30) {
-    return {
-      label: "Fogo Dourado",
-      badgeClass: "border-amber-300 bg-amber-500/20 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.45)]",
-      flameTextClass: "text-amber-300"
-    };
-  }
-  if (streak >= 14) {
-    return {
-      label: "Fogo Vermelho",
-      badgeClass: "border-rose-400/70 bg-rose-500/20 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.35)]",
-      flameTextClass: "text-rose-400"
-    };
-  }
-  if (streak >= 7) {
-    return {
-      label: "Fogo Laranja",
-      badgeClass: "border-orange-400/70 bg-orange-500/20 text-orange-200 shadow-[0_0_12px_rgba(249,115,22,0.35)]",
-      flameTextClass: "text-orange-400"
-    };
-  }
-  return {
-    label: "Fogo Azul",
-    badgeClass: "border-[#438DFF]/60 bg-[#12315B] text-[#82B6FF]",
-    flameTextClass: "text-[#60A5FA]"
-  };
-}
-function computeLastLostWorkoutStreak(workoutLog, todayISO) {
-  const yesterdayISO = shiftDateISO(todayISO, -1);
-  if ((workoutLog[todayISO] ?? 0) > 0 || (workoutLog[yesterdayISO] ?? 0) > 0) {
-    return 0;
-  }
-  const pastDates = Object.keys(workoutLog).filter((d) => d < yesterdayISO && (workoutLog[d] ?? 0) > 0).sort();
-  if (pastDates.length === 0) return 0;
-  let count = 1;
-  let cursor = pastDates[pastDates.length - 1];
-  while (true) {
-    const prev = shiftDateISO(cursor, -1);
-    if ((workoutLog[prev] ?? 0) > 0) {
-      count += 1;
-      cursor = prev;
-    } else {
-      break;
-    }
-  }
-  return count;
-}
-const FireCalendar = ({
-  user,
-  onOpenTitles
-}) => {
-  const todayISO = getTodayISO();
-  const [viewMonth, setViewMonth] = reactExports.useState(() => {
-    const [y2, m2] = todayISO.split("-").map(Number);
-    return { year: y2, month: m2 - 1 };
-  });
-  const [selectedDayISO, setSelectedDayISO] = reactExports.useState(null);
-  const year = viewMonth.year;
-  const month = viewMonth.month;
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const firstDayOfWeek = new Date(year, month, 1).getDay();
-  const {
-    workoutLog,
-    workoutsByDate,
-    missionsCountByDate,
-    bossDamageByDate,
-    bossDefeatedSet,
-    currentStreak,
-    maxStreak,
-    lostStreak,
-    trainedInMonthCount
-  } = reactExports.useMemo(() => {
-    var _a2, _b;
-    const wLog = {};
-    const wByDate = /* @__PURE__ */ new Map();
-    for (const wk2 of user.workouts) {
-      wLog[wk2.date] = (wLog[wk2.date] ?? 0) + 1;
-      const arr = wByDate.get(wk2.date) ?? [];
-      arr.push(wk2);
-      wByDate.set(wk2.date, arr);
-    }
-    const mByDate = /* @__PURE__ */ new Map();
-    for (const task of user.tasks) {
-      for (const d of task.completedDates) {
-        mByDate.set(d, (mByDate.get(d) ?? 0) + 1);
-      }
-    }
-    const bossDmg = {
-      ...((_a2 = user.weeklyBoss) == null ? void 0 : _a2.damageByDate) ?? {}
-    };
-    const defeatedSet = new Set(user.bossDefeatedDates ?? []);
-    if (((_b = user.weeklyBoss) == null ? void 0 : _b.status) === "defeated" && user.weeklyBoss.defeatedAtDate) {
-      defeatedSet.add(user.weeklyBoss.defeatedAtDate);
-    }
-    const curr = computeStreak(wLog, todayISO);
-    const max = computeMaxStreak(wLog);
-    const lost = curr === 0 ? computeLastLostWorkoutStreak(wLog, todayISO) : 0;
-    const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}-`;
-    const trainedInMonth = Object.keys(wLog).filter(
-      (d) => d.startsWith(monthPrefix) && wLog[d] > 0
-    ).length;
-    return {
-      workoutLog: wLog,
-      workoutsByDate: wByDate,
-      missionsCountByDate: mByDate,
-      bossDamageByDate: bossDmg,
-      bossDefeatedSet: defeatedSet,
-      currentStreak: curr,
-      maxStreak: max,
-      lostStreak: lost,
-      trainedInMonthCount: trainedInMonth
-    };
-  }, [
-    user.workouts,
-    user.tasks,
-    user.weeklyBoss,
-    user.bossDefeatedDates,
-    todayISO,
-    year,
-    month
-  ]);
-  const heatTier = getFireHeatTier(currentStreak);
-  const equippedTitle = getEquippedTitleInfo(user);
-  const titleClasses = getTitleBadgeClasses(equippedTitle.color);
-  const cells = [];
-  for (let i = 0; i < firstDayOfWeek; i++) {
-    cells.push({ dayNum: null, dateISO: null });
-  }
-  for (let d = 1; d <= daysInMonth; d++) {
-    const mStr = String(month + 1).padStart(2, "0");
-    const dStr = String(d).padStart(2, "0");
-    cells.push({ dayNum: d, dateISO: `${year}-${mStr}-${dStr}` });
-  }
-  const prevMonth = () => {
-    setViewMonth(
-      (p2) => p2.month === 0 ? { year: p2.year - 1, month: 11 } : { ...p2, month: p2.month - 1 }
-    );
-    setSelectedDayISO(null);
-  };
-  const nextMonth = () => {
-    setViewMonth(
-      (p2) => p2.month === 11 ? { year: p2.year + 1, month: 0 } : { ...p2, month: p2.month + 1 }
-    );
-    setSelectedDayISO(null);
-  };
-  const selectedSummary = reactExports.useMemo(() => {
-    if (!selectedDayISO) return null;
-    const [, m2, d] = selectedDayISO.split("-");
-    const dayLabel = `${d}/${m2}`;
-    const workouts = workoutsByDate.get(selectedDayISO) ?? [];
-    const missionsCount = missionsCountByDate.get(selectedDayISO) ?? 0;
-    const bossDmg = bossDamageByDate[selectedDayISO] ?? 0;
-    const killedBoss = bossDefeatedSet.has(selectedDayISO);
-    const workoutLabel = workouts.length > 0 ? workouts.map((w2) => {
-      if (w2.activityName && w2.metricValue && w2.metricUnit) {
-        return `${w2.activityName} ${w2.metricValue} ${w2.metricUnit}`;
-      }
-      return `${w2.type} (${w2.durationMinutes} min)`;
-    }).join(", ") : "Nenhum treino registrado";
-    const parts = [workoutLabel];
-    if (missionsCount > 0) {
-      parts.push(`${missionsCount} ${missionsCount === 1 ? "missão" : "missões"}`);
-    }
-    if (bossDmg > 0) {
-      parts.push(`Dano no Boss -${bossDmg} HP`);
-    }
-    if (killedBoss) {
-      parts.push("👑 Boss derrotado!");
-    }
-    return {
-      dayLabel,
-      fullLine: `Dia ${dayLabel}: ${parts.join(" + ")}`
-    };
-  }, [
-    selectedDayISO,
-    workoutsByDate,
-    missionsCountByDate,
-    bossDamageByDate,
-    bossDefeatedSet
-  ]);
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-    "section",
-    {
-      "aria-label": "Calendário de Fogo",
-      className: "rounded-2xl border border-[#1D3E73] bg-[#0D1E38] p-5 space-y-4 shadow-[0_8px_28px_rgba(8,20,38,0.45)]",
-      children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between gap-3", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 min-w-0", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(UserAvatarSkin, { user, size: "sm" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("h2", { className: "font-display text-base sm:text-lg font-extrabold text-[#EAF1FF] truncate", children: [
-                "🔥 Calendário de Fogo - ",
-                MONTH_NAMES$1[month]
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5 flex-wrap text-[11px] text-[#8CA8D4]", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: user.profile.name }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "·" }),
-                /* @__PURE__ */ jsxRuntimeExports.jsxs(
-                  "button",
-                  {
-                    type: "button",
-                    onClick: onOpenTitles,
-                    className: `inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold hover:brightness-110 ${titleClasses.pill}`,
-                    children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: equippedTitle.icon }),
-                      /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                        "“",
-                        equippedTitle.name,
-                        "”"
-                      ] })
-                    ]
-                  }
-                )
-              ] })
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "button",
-              {
-                type: "button",
-                onClick: prevMonth,
-                "aria-label": "Mês anterior",
-                className: "w-8 h-8 rounded-lg border border-[#1D3E73] bg-[#081426] flex items-center justify-center text-[#8CA8D4] hover:text-[#EAF1FF] hover:border-[#438DFF]",
-                children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronLeft, { className: "w-4 h-4" })
-              }
-            ),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-mono-num font-bold text-[#EAF1FF] px-2", children: [
-              MONTH_NAMES$1[month].slice(0, 3),
-              "/",
-              year
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "button",
-              {
-                type: "button",
-                onClick: nextMonth,
-                "aria-label": "Próximo mês",
-                className: "w-8 h-8 rounded-lg border border-[#1D3E73] bg-[#081426] flex items-center justify-center text-[#8CA8D4] hover:text-[#EAF1FF] hover:border-[#438DFF]",
-                children: /* @__PURE__ */ jsxRuntimeExports.jsx(ChevronRight, { className: "w-4 h-4" })
-              }
-            )
-          ] })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "div",
-            {
-              className: `rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${heatTier.badgeClass}`,
-              children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 font-bold", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx(Flame, { className: `w-4 h-4 animate-flame-sway ${heatTier.flameTextClass}` }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-                    "🔥 Sequência atual:",
-                    " ",
-                    /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono-num", children: [
-                      currentStreak,
-                      " ",
-                      currentStreak === 1 ? "dia" : "dias"
-                    ] })
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[10px] font-extrabold uppercase tracking-wide opacity-90", children: heatTier.label })
-              ]
-            }
-          ),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-[#1D3E73] bg-[#081426] px-3.5 py-2.5 flex items-center justify-between font-semibold text-[#D3E2FA]", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Maior sequência:" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono-num font-extrabold text-[#82B6FF]", children: [
-              maxStreak,
-              " ",
-              maxStreak === 1 ? "dia" : "dias"
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-[#1D3E73] bg-[#081426] px-3.5 py-2.5 flex items-center justify-between font-semibold text-[#D3E2FA]", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Dias treinados no mês:" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono-num font-extrabold text-[#82B6FF]", children: [
-              trainedInMonthCount,
-              "/",
-              daysInMonth
-            ] })
-          ] })
-        ] }),
-        lostStreak > 0 && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-rose-500/50 bg-rose-500/15 px-3.5 py-2.5 text-xs font-bold text-rose-200", children: [
-          "💔 Você perdeu seu fogo de ",
-          lostStreak,
-          " ",
-          lostStreak === 1 ? "dia" : "dias",
-          "! Comece de novo hoje."
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-3 text-[11px] text-[#9BB5DC]", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "w-3 h-3 rounded bg-[#2563EB] inline-block" }),
-            " Treinou (🔥)"
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "w-3 h-3 rounded bg-rose-600/80 inline-block" }),
-            " Falhou (✕)"
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "w-3 h-3 rounded bg-amber-400 inline-block" }),
-            " Matou Boss (👑)"
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "w-3 h-3 rounded border-2 border-white inline-block" }),
-            " Hoje"
-          ] })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-[#8CA8D4]", children: WEEKDAYS$1.map((wd2) => /* @__PURE__ */ jsxRuntimeExports.jsx("div", { children: wd2 }, wd2)) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "grid grid-cols-7 gap-1.5", children: cells.map((cell, idx) => {
-          if (!cell.dayNum || !cell.dateISO) {
-            return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "aspect-square" }, `empty-${idx}`);
-          }
-          const dateISO = cell.dateISO;
-          const isToday = dateISO === todayISO;
-          const isFuture = dateISO > todayISO;
-          const isPast = dateISO < todayISO;
-          const trained = (workoutLog[dateISO] ?? 0) > 0;
-          const killedBoss = bossDefeatedSet.has(dateISO);
-          const missed = isPast && !trained && !killedBoss;
-          const isSelected = selectedDayISO === dateISO;
-          let tileClasses = "bg-[#0A1322] border border-[#1D3E73]/30 text-[#4F678E] cursor-not-allowed";
-          if (killedBoss) {
-            tileClasses = "bg-gradient-to-br from-amber-400 to-yellow-600 border border-amber-200 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.55)]";
-          } else if (trained) {
-            tileClasses = "bg-[#2563EB] border border-[#82B6FF]/80 text-white shadow-[0_0_12px_rgba(37,99,235,0.45)] hover:bg-[#3B82F6]";
-          } else if (missed) {
-            tileClasses = "bg-rose-600/80 border border-rose-400/70 text-white hover:bg-rose-600";
-          } else if (isToday) {
-            tileClasses = "bg-[#081426] border-2 border-white text-[#EAF1FF] hover:bg-[#12315B]";
-          }
-          return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-            "button",
-            {
-              type: "button",
-              disabled: isFuture,
-              onClick: () => {
-                if (!isFuture) {
-                  setSelectedDayISO(isSelected ? null : dateISO);
-                }
-              },
-              className: `aspect-square rounded-xl flex flex-col items-center justify-center p-0.5 text-xs font-mono-num relative transition-all ${tileClasses} ${isToday ? "animate-pulse ring-2 ring-white ring-offset-1 ring-offset-[#0D1E38]" : ""} ${isSelected ? "ring-2 ring-emerald-300" : ""}`,
-              children: [
-                killedBoss ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-base sm:text-lg leading-none", title: "Matou Boss", children: "👑" }) : missed ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-sm sm:text-base font-black leading-none", children: "✕" }) : trained ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col items-center leading-none", children: [
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[11px] sm:text-xs", children: "🔥" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-extrabold text-[11px] sm:text-xs mt-0.5", children: cell.dayNum })
-                ] }) : isFuture ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "sr-only", children: cell.dayNum }) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-bold text-xs", children: cell.dayNum }),
-                isToday && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[8px] font-extrabold uppercase tracking-tighter text-white bg-black/45 px-1 rounded mt-0.5 leading-tight", children: "HOJE" })
-              ]
-            },
-            dateISO
-          );
-        }) }),
-        selectedSummary && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-xl border border-[#438DFF]/60 bg-[#081426] px-4 py-3 flex items-center justify-between gap-3 text-xs", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-semibold text-[#EAF1FF]", children: selectedSummary.fullLine }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              onClick: () => setSelectedDayISO(null),
-              className: "text-[#82B6FF] hover:text-white font-bold shrink-0",
-              children: "Fechar"
-            }
-          )
-        ] })
-      ]
-    }
-  );
-};
-const StreakWidget = ({
-  consistencyLog,
-  onCheckIn,
-  isCheckedInToday
-}) => {
-  const todayISO = getTodayISO();
-  const streak = computeStreak(consistencyLog, todayISO);
-  const prevCheckedRef = reactExports.useRef(Boolean(isCheckedInToday));
-  const [shouldJump, setShouldJump] = reactExports.useState(false);
-  reactExports.useEffect(() => {
-    const nowChecked = Boolean(isCheckedInToday);
-    if (!prevCheckedRef.current && nowChecked) {
-      setShouldJump(true);
-      const t2 = setTimeout(() => setShouldJump(false), 700);
-      prevCheckedRef.current = nowChecked;
-      return () => clearTimeout(t2);
-    }
-    prevCheckedRef.current = nowChecked;
-  }, [isCheckedInToday]);
-  const [yearStr, monthStr, dayStr] = todayISO.split("-");
-  const todayDate = new Date(Number(yearStr), Number(monthStr) - 1, Number(dayStr), 12, 0, 0);
-  const jsDay = todayDate.getDay();
-  const mondayOffset = (jsDay + 6) % 7;
-  const weekLabels = ["S", "T", "Q", "Q", "S", "S", "D"];
-  const weekNames = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
-  const weekDays = weekLabels.map((label, idx) => {
-    const d = new Date(todayDate);
-    d.setDate(todayDate.getDate() - mondayOffset + idx);
-    const y2 = d.getFullYear();
-    const m2 = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    const dateISO = `${y2}-${m2}-${day}`;
-    const isToday = dateISO === todayISO;
-    const hasDone = (consistencyLog[dateISO] ?? 0) > 0;
-    const isMarked = isToday || hasDone;
-    return {
-      dateISO,
-      label,
-      name: weekNames[idx],
-      isToday,
-      hasDone,
-      isMarked
-    };
-  });
-  let flameColor = "text-slate-500";
-  let flameBg = "bg-slate-800/80 border-slate-700";
-  let badgeText = "Comece hoje!";
-  let isGold = false;
-  if (streak >= 7) {
-    flameColor = "text-amber-400";
-    flameBg = "bg-amber-500/20 border-amber-400/50 shadow-[0_0_20px_rgba(251,191,36,0.3)]";
-    badgeText = "EM CHAMAS!";
-    isGold = true;
-  } else if (streak >= 1) {
-    flameColor = "text-orange-400";
-    flameBg = "bg-orange-500/20 border-orange-400/50";
-    badgeText = `${streak} ${streak === 1 ? "dia seguido" : "dias seguidos"}`;
-  }
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "rounded-2xl border border-[#1D3E73] bg-[#0D1E38] p-4 flex flex-col sm:flex-row items-center justify-between gap-4", children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 w-full sm:w-auto", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        motion.div,
-        {
-          animate: shouldJump ? { y: [0, -14, 0, -7, 0], scale: [1, 1.2, 1, 1.1, 1] } : { y: 0, scale: 1 },
-          transition: { duration: 0.6 },
-          className: `w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${flameBg}`,
-          children: /* @__PURE__ */ jsxRuntimeExports.jsx(Flame, { className: `w-7 h-7 animate-flame-sway ${flameColor}` })
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center gap-2", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-display text-xl font-extrabold text-[#EAF1FF] font-mono-num", children: [
-            "🔥 ",
-            streak,
-            " ",
-            streak === 1 ? "dia" : "dias"
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "span",
-            {
-              className: `text-[11px] font-bold px-2 py-0.5 rounded-full ${isGold ? "bg-amber-500/20 text-amber-300 border border-amber-400/40" : "bg-[#12315B] text-[#82B6FF]"}`,
-              children: badgeText
-            }
-          )
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "text-xs text-[#8CA8D4] mt-0.5 truncate", children: streak === 0 ? "Faça qualquer ação hoje para ativar seu streak!" : "Mantenha 1 ação por dia para não zerar." })
-      ] })
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between sm:justify-end gap-3 w-full sm:w-auto", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-1.5", children: weekDays.map((d) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        "div",
-        {
-          title: `${d.name} (${d.dateISO})`,
-          className: `relative w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-mono-num font-bold transition-all ${d.isMarked ? "bg-[#438DFF] text-white shadow-sm shadow-[#438DFF]/30" : "bg-[#081426] border border-[#1D3E73] text-[#6E89B4]"}`,
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "leading-none -translate-y-[1.5px]", children: d.label }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "absolute bottom-[2.5px] left-1/2 -translate-x-1/2 text-[7.5px] leading-none", children: d.isMarked ? "✓" : "·" })
-          ]
-        },
-        d.dateISO
-      )) }),
-      onCheckIn && /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "button",
-        {
-          type: "button",
-          onClick: onCheckIn,
-          disabled: isCheckedInToday,
-          className: `min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shadow-md ${isCheckedInToday ? "bg-emerald-600/30 border border-emerald-400/40 text-emerald-300 cursor-default" : "bg-[#438DFF] text-[#EAF1FF] hover:bg-[#5A9CFF]"}`,
-          children: isCheckedInToday ? "✓ Presença hoje" : "Estou aqui hoje (+20 XP)"
-        }
-      )
-    ] })
   ] });
 };
 const WeeklyBossCard = ({
@@ -24146,6 +24233,7 @@ const MUSCLE_KEYWORDS = [
 ];
 const HomeView = ({
   user,
+  bossHit,
   onToggleTask,
   onDepositToGoal,
   onNavigate,
@@ -24157,6 +24245,7 @@ const HomeView = ({
   onOpenTitles
 }) => {
   var _a2, _b, _c;
+  useAppSettings();
   const [guardarOpen, setGuardarOpen] = reactExports.useState(false);
   const [guardarValor, setGuardarValor] = reactExports.useState("");
   const [poppedTasks, setPoppedTasks] = reactExports.useState({});
@@ -24183,13 +24272,11 @@ const HomeView = ({
   const greeting = getGreetingByHour();
   const quote = getDailyQuote(today);
   const levelInfo = getLevelInfo(user.totalXp);
-  const streak = computeStreak(user.consistencyLog, today);
+  const isNearLevelUp = !levelInfo.isMaxLevel && (levelInfo.xpRemainingToNextLevel <= levelInfo.xpRequiredForNext * 0.2 || levelInfo.progressPct >= 80);
   const equippedTitle = getEquippedTitleInfo(user);
   const titleClasses = getTitleBadgeClasses(equippedTitle.color);
   const equippedSkins = getEquippedSkins(user);
   const attributes = reactExports.useMemo(() => computeAttributes(user), [user]);
-  const achievements = reactExports.useMemo(() => evaluateAchievements(user), [user]);
-  const unlockedCount = achievements.filter((a) => a.unlocked).length;
   const sonhos = reactExports.useMemo(
     () => user.goals.map((g) => ({
       id: g.id,
@@ -24209,16 +24296,6 @@ const HomeView = ({
     (t2) => t2.completedDates.includes(today)
   ).length;
   const completionPct = todaysTasks.length > 0 ? Math.round(completedTodayCount / todaysTasks.length * 100) : 0;
-  const financeSummary = reactExports.useMemo(() => {
-    const s = computeFinanceSummary(user);
-    return {
-      balance: s.availableBalance,
-      patrimony: s.patrimony,
-      reserved: s.reserved + s.invested,
-      income: s.income,
-      expense: s.expense
-    };
-  }, [user]);
   const maxAttr = Math.max(30, ...Object.values(attributes));
   const workoutInsights = reactExports.useMemo(() => {
     var _a3, _b2;
@@ -24621,134 +24698,44 @@ const HomeView = ({
         }
       )
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "rounded-2xl border border-[#438DFF]/35 bg-[#0D1E38] p-5 sm:p-6 space-y-4", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-wrap items-center justify-between gap-4", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-[#8CA8D4]", children: "Seu Nível" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "font-display text-2xl sm:text-3xl font-extrabold text-[#EAF1FF] font-mono-num flex items-center gap-2", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: levelInfo.fullTitle }),
-            ((_c = user.equippedCosmetics) == null ? void 0 : _c.hasCrown) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { title: "Coroa LENDA", className: "text-xl", children: "👑" })
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "rounded-2xl border border-[#1D3E73]/60 bg-gradient-to-br from-[#0D1E38] to-[#0A172A] p-4 sm:p-5 space-y-3 shadow-[0_4px_20px_rgba(8,20,38,0.4)] relative", children: [
+      isNearLevelUp && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center justify-center -mt-0.5", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-500/20 via-yellow-400/25 to-amber-500/20 border border-amber-400/80 text-amber-300 font-extrabold text-xs tracking-wide shadow-[0_0_14px_rgba(250,204,21,0.45)] animate-pulse", children: [
+        "⚡ QUASE LÁ! Faltam ",
+        levelInfo.xpRemainingToNextLevel,
+        " XP pra NV. ",
+        levelInfo.level + 1
+      ] }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3.5 sm:gap-4", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-[#12315B] to-[#0A1A33] border-2 border-[#438DFF] shadow-[0_0_14px_rgba(67,141,255,0.35)] flex items-center justify-center shrink-0", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-display text-2xl sm:text-3xl font-black text-[#EAF1FF] font-mono-num leading-none", children: levelInfo.level }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex-1 min-w-0", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-1.5", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-display text-lg sm:text-xl font-extrabold text-[#EAF1FF] tracking-tight truncate", children: levelInfo.sublevelTitle }),
+            ((_c = user.equippedCosmetics) == null ? void 0 : _c.hasCrown) && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { title: "Coroa LENDA", className: "text-base leading-none shrink-0", children: "👑" })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "text-xs text-[#8CA8D4] font-medium mt-0.5", children: [
+            levelInfo.sublevelTitle,
+            " - ",
+            levelInfo.sublevelProgress,
+            "/10"
           ] })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-6", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-xs text-[#8CA8D4]", children: "Sequência" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "inline-flex items-center gap-1.5 font-display text-xl font-bold text-[#82B6FF] font-mono-num", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(Flame, { className: "w-5 h-5 text-[#438DFF] animate-flame-sway" }),
-            streak,
-            " ",
-            streak === 1 ? "dia" : "dias"
-          ] })
-        ] }) })
+        ] })
       ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between text-xs mb-1.5", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[#9BB5DC]", children: "Progresso de XP" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono-num text-[#EAF1FF] font-semibold", children: [
-            levelInfo.currentXpInLevel,
-            " / ",
-            levelInfo.xpRequiredForNext,
-            " XP"
-          ] })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-3 w-full rounded-full bg-[#12315B] overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 pt-0.5", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-2.5 flex-1 rounded-full bg-[#12315B] overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
           motion.div,
           {
             animate: { width: `${levelInfo.progressPct}%` },
             transition: { duration: 0.9, ease: [0.22, 1, 0.36, 1] },
-            className: "h-full rounded-full bg-gradient-to-r from-[#438DFF] to-[#82B6FF] xp-shimmer-overlay shadow-[0_0_10px_rgba(67,141,255,0.45)]"
+            className: `h-full rounded-full ${isNearLevelUp ? "bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 shadow-[0_0_14px_rgba(250,204,21,0.6)] animate-pulse" : "bg-gradient-to-r from-[#2563EB] via-[#438DFF] to-[#82B6FF] shadow-[0_0_10px_rgba(67,141,255,0.45)]"}`
           }
         ) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-3 pt-3 border-t border-[#1D3E73]/60 space-y-2", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[#82B6FF] font-semibold font-mono-num", children: levelInfo.level >= 250 ? "Nível Máximo Atingido!" : `Faltam ${levelInfo.xpRemainingToNextLevel} XP pra NV. ${levelInfo.level + 1}` }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-[#9BB5DC]", children: levelInfo.level >= 250 ? "Rank Máximo: Ápice V LENDA" : `Faltam ${levelInfo.levelsToNextSublevel} ${levelInfo.levelsToNextSublevel === 1 ? "nível" : "níveis"} pra ${levelInfo.nextSublevelTitle} (próximo subnível)` })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-1", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between text-[11px] text-[#8CA8D4]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Progresso do Subnível" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono-num font-semibold text-[#D3E2FA]", children: [
-                levelInfo.sublevelTitle,
-                " [",
-                levelInfo.sublevelProgress,
-                "/10]"
-              ] })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-1.5 w-full rounded-full bg-[#12315B] overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "div",
-              {
-                className: "h-full rounded-full bg-gradient-to-r from-[#438DFF] to-[#82B6FF] transition-all duration-300",
-                style: { width: `${levelInfo.sublevelProgress / 10 * 100}%` }
-              }
-            ) })
-          ] })
-        ] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-2.5 flex items-center justify-end text-[11px] text-[#8CA8D4]", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
-          unlockedCount,
-          "/",
-          achievements.length,
-          " conquistas"
-        ] }) })
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "font-mono-num text-xs font-bold text-white shrink-0", children: [
+          levelInfo.currentXpInLevel,
+          " / ",
+          levelInfo.xpRequiredForNext,
+          " XP"
+        ] })
       ] })
-    ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { className: "grid grid-cols-1 sm:grid-cols-2 gap-4", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        motion.button,
-        {
-          type: "button",
-          initial: { opacity: 0, y: 12 },
-          animate: { opacity: 1, y: 0 },
-          transition: { duration: 0.25, delay: 0.05 },
-          onClick: () => onNavigate("routine"),
-          className: "text-left rounded-2xl border border-[#1D3E73] bg-[#0D1E38] p-5 hover:border-[#438DFF]/60 transition-colors",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between text-xs text-[#8CA8D4]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Rotina de Hoje" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(CircleCheck, { className: "w-4 h-4 text-[#438DFF]" })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-2 font-display text-2xl font-bold text-[#EAF1FF] font-mono-num", children: [
-              completedTodayCount,
-              "/",
-              todaysTasks.length,
-              " ",
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-sm font-medium text-[#82B6FF]", children: [
-                "(",
-                completionPct,
-                "%)"
-              ] })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-3 h-1.5 w-full rounded-full bg-[#12315B] overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-              motion.div,
-              {
-                animate: { width: `${completionPct}%` },
-                transition: { duration: 0.6, ease: "easeOut" },
-                className: "h-full bg-[#438DFF] xp-shimmer-overlay"
-              }
-            ) })
-          ]
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs(
-        motion.button,
-        {
-          type: "button",
-          initial: { opacity: 0, y: 12 },
-          animate: { opacity: 1, y: 0 },
-          transition: { duration: 0.25, delay: 0.1 },
-          onClick: () => onNavigate("finance"),
-          className: "text-left rounded-2xl border border-[#1D3E73] bg-[#0D1E38] p-5 hover:border-[#438DFF]/60 transition-colors",
-          children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between text-xs text-[#8CA8D4]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: "Saldo / Patrimônio" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Wallet, { className: "w-4 h-4 text-[#438DFF]" })
-            ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mt-2 font-display text-2xl font-bold text-[#EAF1FF] font-mono-num", children: formatBRL(financeSummary.balance) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-2 text-xs text-[#8CA8D4] font-mono-num", children: [
-              "Reserva acumulada: ",
-              formatBRL(financeSummary.reserved)
-            ] })
-          ]
-        }
-      )
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
       WeeklyBossCard,
@@ -24757,6 +24744,39 @@ const HomeView = ({
         todayISO: today,
         user,
         onOpenTitles
+      }
+    ),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+      motion.button,
+      {
+        type: "button",
+        initial: { opacity: 0, y: 8 },
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: 0.2 },
+        onClick: () => onNavigate("routine"),
+        className: "w-full text-left rounded-xl border border-[#1D3E73]/40 bg-[#0D1E38]/60 px-4 py-2.5 flex items-center gap-3 hover:border-[#438DFF]/60 transition-colors",
+        children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-xs font-bold text-[#EAF1FF] shrink-0", children: [
+            "Rotina de Hoje: ",
+            completedTodayCount,
+            "/",
+            todaysTasks.length,
+            " ",
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[#82B6FF]", children: [
+              "(",
+              completionPct,
+              "%)"
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "h-1.5 flex-1 rounded-full bg-[#12315B] overflow-hidden", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+            motion.div,
+            {
+              animate: { width: `${completionPct}%` },
+              transition: { duration: 0.6, ease: "easeOut" },
+              className: "h-full rounded-full bg-[#438DFF]"
+            }
+          ) })
+        ]
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(FireCalendar, { user, onOpenTitles }),
@@ -25059,6 +25079,15 @@ const HomeView = ({
                     }
                   ) : /* @__PURE__ */ jsxRuntimeExports.jsx(Circle, { className: "w-5 h-5 text-[#5879AD] shrink-0" }),
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "span",
+                      {
+                        className: `inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider uppercase border ${getTaskClassBadgeClasses(
+                          getTaskOriginClass(task)
+                        )}`,
+                        children: getTaskOriginClass(task)
+                      }
+                    ) }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx(
                       "div",
                       {
@@ -25320,6 +25349,15 @@ const RoutineView = ({
                   }
                 ),
                 /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                    "span",
+                    {
+                      className: `inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold tracking-wider uppercase border ${getTaskClassBadgeClasses(
+                        getTaskOriginClass(task)
+                      )}`,
+                      children: getTaskOriginClass(task)
+                    }
+                  ) }),
                   /* @__PURE__ */ jsxRuntimeExports.jsx(
                     "div",
                     {
@@ -25387,6 +25425,15 @@ const RoutineView = ({
                     }
                   ),
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0", children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mb-1", children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                      "span",
+                      {
+                        className: `inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold tracking-wider uppercase border ${getTaskClassBadgeClasses(
+                          getTaskOriginClass(task)
+                        )}`,
+                        children: getTaskOriginClass(task)
+                      }
+                    ) }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx(
                       "div",
                       {
@@ -32738,6 +32785,7 @@ if (typeof window !== "undefined") {
       --tw-ring-offset-width: 0px;
       --tw-ring-offset-color: #fff;
       --tw-ring-offset-shadow: 0 0 #0000;
+      --tw-outline-style: solid;
       --tw-blur: initial;
       --tw-brightness: initial;
       --tw-contrast: initial;
@@ -32805,6 +32853,8 @@ if (typeof window !== "undefined") {
     --color-emerald-600: oklch(59.6% .145 163.225);
     --color-cyan-300: oklch(86.5% .127 207.078);
     --color-sky-400: oklch(74.6% .16 232.661);
+    --color-blue-300: oklch(80.9% .105 251.813);
+    --color-blue-400: oklch(70.7% .165 254.624);
     --color-blue-500: oklch(62.3% .214 259.815);
     --color-indigo-500: oklch(58.5% .233 277.117);
     --color-violet-400: oklch(70.2% .183 293.541);
@@ -32844,6 +32894,7 @@ if (typeof window !== "undefined") {
     --container-sm: 24rem;
     --container-md: 28rem;
     --container-lg: 32rem;
+    --container-xl: 36rem;
     --container-2xl: 42rem;
     --container-3xl: 48rem;
     --container-7xl: 80rem;
@@ -33217,6 +33268,10 @@ if (typeof window !== "undefined") {
     inset-block: calc(var(--spacing) * 3);
   }
 
+  .-top-0 {
+    top: 0;
+  }
+
   .-top-0\.5 {
     top: calc(var(--spacing) * -.5);
   }
@@ -33251,6 +33306,10 @@ if (typeof window !== "undefined") {
 
   .top-4 {
     top: calc(var(--spacing) * 4);
+  }
+
+  .-right-0 {
+    right: 0;
   }
 
   .-right-0\.5 {
@@ -33301,6 +33360,10 @@ if (typeof window !== "undefined") {
     right: calc(var(--spacing) * 16);
   }
 
+  .-bottom-0 {
+    bottom: 0;
+  }
+
   .-bottom-0\.5 {
     bottom: calc(var(--spacing) * -.5);
   }
@@ -33331,10 +33394,6 @@ if (typeof window !== "undefined") {
 
   .bottom-20 {
     bottom: calc(var(--spacing) * 20);
-  }
-
-  .bottom-\[2\.5px\] {
-    bottom: 2.5px;
   }
 
   .left-0 {
@@ -33405,8 +33464,20 @@ if (typeof window !== "undefined") {
     margin-block: auto;
   }
 
+  .-mt-0 {
+    margin-top: 0;
+  }
+
+  .-mt-0\.5 {
+    margin-top: calc(var(--spacing) * -.5);
+  }
+
   .-mt-5 {
     margin-top: calc(var(--spacing) * -5);
+  }
+
+  .mt-0 {
+    margin-top: 0;
   }
 
   .mt-0\.5 {
@@ -33423,10 +33494,6 @@ if (typeof window !== "undefined") {
 
   .mt-2 {
     margin-top: calc(var(--spacing) * 2);
-  }
-
-  .mt-2\.5 {
-    margin-top: calc(var(--spacing) * 2.5);
   }
 
   .mt-3 {
@@ -33477,6 +33544,10 @@ if (typeof window !== "undefined") {
     margin-bottom: calc(var(--spacing) * 5);
   }
 
+  .ml-1 {
+    margin-left: var(--spacing);
+  }
+
   .ml-1\.5 {
     margin-left: calc(var(--spacing) * 1.5);
   }
@@ -33520,12 +33591,20 @@ if (typeof window !== "undefined") {
     display: inline-flex;
   }
 
+  .table {
+    display: table;
+  }
+
   .aspect-\[4\/3\] {
     aspect-ratio: 4 / 3;
   }
 
   .aspect-square {
     aspect-ratio: 1;
+  }
+
+  .h-1 {
+    height: var(--spacing);
   }
 
   .h-1\.5 {
@@ -33708,6 +33787,10 @@ if (typeof window !== "undefined") {
     min-height: 100vh;
   }
 
+  .w-1 {
+    width: var(--spacing);
+  }
+
   .w-1\.5 {
     width: calc(var(--spacing) * 1.5);
   }
@@ -33844,6 +33927,10 @@ if (typeof window !== "undefined") {
     max-width: var(--container-sm);
   }
 
+  .max-w-xl {
+    max-width: var(--container-xl);
+  }
+
   .max-w-xs {
     max-width: var(--container-xs);
   }
@@ -33872,6 +33959,10 @@ if (typeof window !== "undefined") {
     min-width: 46px;
   }
 
+  .min-w-\[100px\] {
+    min-width: 100px;
+  }
+
   .min-w-\[360px\] {
     min-width: 360px;
   }
@@ -33880,17 +33971,25 @@ if (typeof window !== "undefined") {
     flex: 1;
   }
 
+  .flex-shrink {
+    flex-shrink: 1;
+  }
+
   .shrink-0 {
     flex-shrink: 0;
   }
 
-  .-translate-x-1\/2 {
-    --tw-translate-x: calc(calc(1 / 2 * 100%) * -1);
+  .border-collapse {
+    border-collapse: collapse;
+  }
+
+  .-translate-x-1 {
+    --tw-translate-x: calc(var(--spacing) * -1);
     translate: var(--tw-translate-x) var(--tw-translate-y);
   }
 
-  .-translate-y-\[1\.5px\] {
-    --tw-translate-y: calc(1.5px * -1);
+  .-translate-x-1\/2 {
+    --tw-translate-x: calc(calc(1 / 2 * 100%) * -1);
     translate: var(--tw-translate-x) var(--tw-translate-y);
   }
 
@@ -33991,6 +34090,10 @@ if (typeof window !== "undefined") {
 
   .justify-end {
     justify-content: flex-end;
+  }
+
+  .gap-0 {
+    gap: 0;
   }
 
   .gap-0\.5 {
@@ -34097,8 +34200,8 @@ if (typeof window !== "undefined") {
     column-gap: calc(var(--spacing) * 4);
   }
 
-  .gap-y-1\.5 {
-    row-gap: calc(var(--spacing) * 1.5);
+  .gap-y-1 {
+    row-gap: var(--spacing);
   }
 
   :where(.divide-y > :not(:last-child)) {
@@ -34182,6 +34285,11 @@ if (typeof window !== "undefined") {
     border-width: 1px;
   }
 
+  .border-0 {
+    border-style: var(--tw-border-style);
+    border-width: 0;
+  }
+
   .border-2 {
     border-style: var(--tw-border-style);
     border-width: 2px;
@@ -34220,6 +34328,10 @@ if (typeof window !== "undefined") {
     border-color: oklab(36.9393% -.018081 -.0974456 / .3);
   }
 
+  .border-\[\#1D3E73\]\/40 {
+    border-color: oklab(36.9393% -.018081 -.0974456 / .4);
+  }
+
   .border-\[\#1D3E73\]\/50 {
     border-color: oklab(36.9393% -.018081 -.0974456 / .5);
   }
@@ -34244,20 +34356,12 @@ if (typeof window !== "undefined") {
     border-color: #82b6ff;
   }
 
-  .border-\[\#82B6FF\]\/80 {
-    border-color: oklab(76.8979% -.0268436 -.115925 / .8);
-  }
-
   .border-\[\#438DFF\] {
     border-color: #438dff;
   }
 
   .border-\[\#438DFF\]\/30 {
     border-color: oklab(65.4547% -.0354579 -.181482 / .3);
-  }
-
-  .border-\[\#438DFF\]\/35 {
-    border-color: oklab(65.4547% -.0354579 -.181482 / .35);
   }
 
   .border-\[\#438DFF\]\/40 {
@@ -34294,6 +34398,10 @@ if (typeof window !== "undefined") {
 
   .border-\[\#5879AD\] {
     border-color: #5879ad;
+  }
+
+  .border-\[\#23487C\] {
+    border-color: #23487c;
   }
 
   .border-\[\#081426\] {
@@ -34430,6 +34538,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .border-amber-500 {
+    border-color: var(--color-amber-500);
+  }
+
   .border-amber-500\/35 {
     border-color: #f99c0059;
   }
@@ -34447,6 +34559,16 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .border-amber-500\/40 {
       border-color: color-mix(in oklab, var(--color-amber-500) 40%, transparent);
+    }
+  }
+
+  .border-blue-400\/40 {
+    border-color: #54a2ff66;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-blue-400\/40 {
+      border-color: color-mix(in oklab, var(--color-blue-400) 40%, transparent);
     }
   }
 
@@ -34504,8 +34626,22 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .border-emerald-500\/40 {
+    border-color: #00bb7f66;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-emerald-500\/40 {
+      border-color: color-mix(in oklab, var(--color-emerald-500) 40%, transparent);
+    }
+  }
+
   .border-indigo-500 {
     border-color: var(--color-indigo-500);
+  }
+
+  .border-orange-400 {
+    border-color: var(--color-orange-400);
   }
 
   .border-orange-400\/40 {
@@ -34515,16 +34651,6 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .border-orange-400\/40 {
       border-color: color-mix(in oklab, var(--color-orange-400) 40%, transparent);
-    }
-  }
-
-  .border-orange-400\/50 {
-    border-color: #ff8b1a80;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .border-orange-400\/50 {
-      border-color: color-mix(in oklab, var(--color-orange-400) 50%, transparent);
     }
   }
 
@@ -34538,14 +34664,8 @@ if (typeof window !== "undefined") {
     }
   }
 
-  .border-orange-400\/70 {
-    border-color: #ff8b1ab3;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .border-orange-400\/70 {
-      border-color: color-mix(in oklab, var(--color-orange-400) 70%, transparent);
-    }
+  .border-orange-500 {
+    border-color: var(--color-orange-500);
   }
 
   .border-orange-500\/75 {
@@ -34558,6 +34678,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .border-pink-400 {
+    border-color: var(--color-pink-400);
+  }
+
   .border-pink-400\/65 {
     border-color: #fb64b6a6;
   }
@@ -34566,6 +34690,10 @@ if (typeof window !== "undefined") {
     .border-pink-400\/65 {
       border-color: color-mix(in oklab, var(--color-pink-400) 65%, transparent);
     }
+  }
+
+  .border-purple-400 {
+    border-color: var(--color-purple-400);
   }
 
   .border-purple-400\/30 {
@@ -34632,6 +34760,10 @@ if (typeof window !== "undefined") {
     border-color: var(--color-red-400);
   }
 
+  .border-red-500 {
+    border-color: var(--color-red-500);
+  }
+
   .border-red-500\/70 {
     border-color: #fb2c36b3;
   }
@@ -34686,6 +34818,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .border-rose-500 {
+    border-color: var(--color-rose-500);
+  }
+
   .border-rose-500\/25 {
     border-color: #ff235740;
   }
@@ -34693,6 +34829,16 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .border-rose-500\/25 {
       border-color: color-mix(in oklab, var(--color-rose-500) 25%, transparent);
+    }
+  }
+
+  .border-rose-500\/30 {
+    border-color: #ff23574d;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-rose-500\/30 {
+      border-color: color-mix(in oklab, var(--color-rose-500) 30%, transparent);
     }
   }
 
@@ -34723,16 +34869,6 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .border-rose-500\/50 {
       border-color: color-mix(in oklab, var(--color-rose-500) 50%, transparent);
-    }
-  }
-
-  .border-rose-500\/60 {
-    border-color: #ff235799;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .border-rose-500\/60 {
-      border-color: color-mix(in oklab, var(--color-rose-500) 60%, transparent);
     }
   }
 
@@ -34776,6 +34912,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .border-slate-400 {
+    border-color: var(--color-slate-400);
+  }
+
   .border-slate-400\/50 {
     border-color: #90a1b980;
   }
@@ -34794,6 +34934,10 @@ if (typeof window !== "undefined") {
     .border-slate-400\/80 {
       border-color: color-mix(in oklab, var(--color-slate-400) 80%, transparent);
     }
+  }
+
+  .border-slate-500 {
+    border-color: var(--color-slate-500);
   }
 
   .border-slate-500\/50 {
@@ -34824,6 +34968,26 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .border-white\/\[0\.04\] {
+    border-color: #ffffff0a;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-white\/\[0\.04\] {
+      border-color: color-mix(in oklab, var(--color-white) 4%, transparent);
+    }
+  }
+
+  .border-white\/\[0\.08\] {
+    border-color: #ffffff14;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-white\/\[0\.08\] {
+      border-color: color-mix(in oklab, var(--color-white) 8%, transparent);
+    }
+  }
+
   .border-yellow-300 {
     border-color: var(--color-yellow-300);
   }
@@ -34832,12 +34996,12 @@ if (typeof window !== "undefined") {
     background-color: #0a182e;
   }
 
-  .bg-\[\#0A1322\] {
-    background-color: #0a1322;
-  }
-
   .bg-\[\#0D1E38\] {
     background-color: #0d1e38;
+  }
+
+  .bg-\[\#0D1E38\]\/60 {
+    background-color: oklab(23.6051% -.0108549 -.0541614 / .6);
   }
 
   .bg-\[\#0D1E38\]\/80 {
@@ -34850,6 +35014,10 @@ if (typeof window !== "undefined") {
 
   .bg-\[\#0D1E38\]\/95 {
     background-color: oklab(23.6051% -.0108549 -.0541614 / .95);
+  }
+
+  .bg-\[\#0E203C\] {
+    background-color: #0e203c;
   }
 
   .bg-\[\#0F131F\] {
@@ -34988,6 +35156,10 @@ if (typeof window !== "undefined") {
     background-color: oklab(14.8054% .0273575 -.0158305 / .75);
   }
 
+  .bg-\[\#163868\] {
+    background-color: #163868;
+  }
+
   .bg-\[\#F43F5E\] {
     background-color: #f43f5e;
   }
@@ -35034,6 +35206,10 @@ if (typeof window !== "undefined") {
     background-color: var(--color-amber-950);
   }
 
+  .bg-black {
+    background-color: var(--color-black);
+  }
+
   .bg-black\/30 {
     background-color: #0000004d;
   }
@@ -35041,16 +35217,6 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .bg-black\/30 {
       background-color: color-mix(in oklab, var(--color-black) 30%, transparent);
-    }
-  }
-
-  .bg-black\/45 {
-    background-color: #00000073;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .bg-black\/45 {
-      background-color: color-mix(in oklab, var(--color-black) 45%, transparent);
     }
   }
 
@@ -35101,6 +35267,16 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .bg-black\/85 {
       background-color: color-mix(in oklab, var(--color-black) 85%, transparent);
+    }
+  }
+
+  .bg-blue-500\/15 {
+    background-color: #3080ff26;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .bg-blue-500\/15 {
+      background-color: color-mix(in oklab, var(--color-blue-500) 15%, transparent);
     }
   }
 
@@ -35156,6 +35332,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .bg-orange-500 {
+    background-color: var(--color-orange-500);
+  }
+
   .bg-orange-500\/15 {
     background-color: #fe6e0026;
   }
@@ -35176,6 +35356,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .bg-pink-500 {
+    background-color: var(--color-pink-500);
+  }
+
   .bg-pink-500\/20 {
     background-color: #f6339a33;
   }
@@ -35184,6 +35368,10 @@ if (typeof window !== "undefined") {
     .bg-pink-500\/20 {
       background-color: color-mix(in oklab, var(--color-pink-500) 20%, transparent);
     }
+  }
+
+  .bg-purple-500 {
+    background-color: var(--color-purple-500);
   }
 
   .bg-purple-500\/15 {
@@ -35234,6 +35422,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .bg-red-600 {
+    background-color: var(--color-red-600);
+  }
+
   .bg-red-600\/20 {
     background-color: #e4001433;
   }
@@ -35242,6 +35434,10 @@ if (typeof window !== "undefined") {
     .bg-red-600\/20 {
       background-color: color-mix(in oklab, var(--color-red-600) 20%, transparent);
     }
+  }
+
+  .bg-rose-500 {
+    background-color: var(--color-rose-500);
   }
 
   .bg-rose-500\/15 {
@@ -35288,18 +35484,22 @@ if (typeof window !== "undefined") {
     background-color: var(--color-rose-600);
   }
 
-  .bg-rose-600\/80 {
-    background-color: #e70044cc;
+  .bg-rose-950 {
+    background-color: var(--color-rose-950);
+  }
+
+  .bg-rose-950\/40 {
+    background-color: #4d021866;
   }
 
   @supports (color: color-mix(in lab, red, red)) {
-    .bg-rose-600\/80 {
-      background-color: color-mix(in oklab, var(--color-rose-600) 80%, transparent);
+    .bg-rose-950\/40 {
+      background-color: color-mix(in oklab, var(--color-rose-950) 40%, transparent);
     }
   }
 
-  .bg-rose-950 {
-    background-color: var(--color-rose-950);
+  .bg-slate-500 {
+    background-color: var(--color-slate-500);
   }
 
   .bg-slate-500\/20 {
@@ -35310,6 +35510,10 @@ if (typeof window !== "undefined") {
     .bg-slate-500\/20 {
       background-color: color-mix(in oklab, var(--color-slate-500) 20%, transparent);
     }
+  }
+
+  .bg-slate-800 {
+    background-color: var(--color-slate-800);
   }
 
   .bg-slate-800\/70 {
@@ -35332,6 +35536,10 @@ if (typeof window !== "undefined") {
     }
   }
 
+  .bg-white {
+    background-color: var(--color-white);
+  }
+
   .bg-white\/35 {
     background-color: #ffffff59;
   }
@@ -35339,6 +35547,16 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .bg-white\/35 {
       background-color: color-mix(in oklab, var(--color-white) 35%, transparent);
+    }
+  }
+
+  .bg-white\/\[0\.02\] {
+    background-color: #ffffff05;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .bg-white\/\[0\.02\] {
+      background-color: color-mix(in oklab, var(--color-white) 2%, transparent);
     }
   }
 
@@ -35510,6 +35728,11 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
   }
 
+  .from-amber-500 {
+    --tw-gradient-from: var(--color-amber-500);
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+  }
+
   .from-amber-500\/12 {
     --tw-gradient-from: #f99c001f;
   }
@@ -35580,6 +35803,11 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
   }
 
+  .from-black {
+    --tw-gradient-from: var(--color-black);
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+  }
+
   .from-black\/75 {
     --tw-gradient-from: #000000bf;
   }
@@ -35591,6 +35819,11 @@ if (typeof window !== "undefined") {
   }
 
   .from-black\/75 {
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+  }
+
+  .from-emerald-500 {
+    --tw-gradient-from: var(--color-emerald-500);
     --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
   }
 
@@ -35608,6 +35841,11 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
   }
 
+  .from-orange-600 {
+    --tw-gradient-from: var(--color-orange-600);
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+  }
+
   .from-orange-600\/40 {
     --tw-gradient-from: #f0510066;
   }
@@ -35619,6 +35857,11 @@ if (typeof window !== "undefined") {
   }
 
   .from-orange-600\/40 {
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+  }
+
+  .from-purple-700 {
+    --tw-gradient-from: var(--color-purple-700);
     --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
   }
 
@@ -35726,12 +35969,6 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
 
-  .via-\[\#2B0C29\] {
-    --tw-gradient-via: #2b0c29;
-    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
-    --tw-gradient-stops: var(--tw-gradient-via-stops);
-  }
-
   .via-\[\#2D0B26\] {
     --tw-gradient-via: #2d0b26;
     --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
@@ -35816,6 +36053,12 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
 
+  .via-red-500 {
+    --tw-gradient-via: var(--color-red-500);
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
   .via-red-500\/20 {
     --tw-gradient-via: #fb2c3633;
   }
@@ -35827,6 +36070,12 @@ if (typeof window !== "undefined") {
   }
 
   .via-red-500\/20 {
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
+  .via-red-900 {
+    --tw-gradient-via: var(--color-red-900);
     --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
@@ -35852,6 +36101,12 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
 
+  .via-rose-900 {
+    --tw-gradient-via: var(--color-rose-900);
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
   .via-rose-900\/45 {
     --tw-gradient-via: #8b083673;
   }
@@ -35873,6 +36128,18 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
 
+  .via-yellow-300 {
+    --tw-gradient-via: var(--color-yellow-300);
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
+  .via-yellow-400 {
+    --tw-gradient-via: var(--color-yellow-400);
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
   .via-yellow-400\/20 {
     --tw-gradient-via: #fac80033;
   }
@@ -35884,6 +36151,27 @@ if (typeof window !== "undefined") {
   }
 
   .via-yellow-400\/20 {
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
+  .via-yellow-400\/25 {
+    --tw-gradient-via: #fac80040;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .via-yellow-400\/25 {
+      --tw-gradient-via: color-mix(in oklab, var(--color-yellow-400) 25%, transparent);
+    }
+  }
+
+  .via-yellow-400\/25 {
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
+  .via-yellow-500 {
+    --tw-gradient-via: var(--color-yellow-500);
     --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
@@ -35903,6 +36191,12 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
 
+  .via-yellow-900 {
+    --tw-gradient-via: var(--color-yellow-900);
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
   .via-yellow-900\/35 {
     --tw-gradient-via: #733e0a59;
   }
@@ -35914,6 +36208,12 @@ if (typeof window !== "undefined") {
   }
 
   .via-yellow-900\/35 {
+    --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+    --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
+  .via-zinc-900 {
+    --tw-gradient-via: var(--color-zinc-900);
     --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
     --tw-gradient-stops: var(--tw-gradient-via-stops);
   }
@@ -35931,6 +36231,16 @@ if (typeof window !== "undefined") {
   .via-zinc-900\/40 {
     --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
     --tw-gradient-stops: var(--tw-gradient-via-stops);
+  }
+
+  .to-\[\#0A1A33\] {
+    --tw-gradient-to: #0a1a33;
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+  }
+
+  .to-\[\#0A172A\] {
+    --tw-gradient-to: #0a172a;
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
   }
 
   .to-\[\#0A1326\] {
@@ -36037,6 +36347,20 @@ if (typeof window !== "undefined") {
     --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
   }
 
+  .to-amber-500\/20 {
+    --tw-gradient-to: #f99c0033;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .to-amber-500\/20 {
+      --tw-gradient-to: color-mix(in oklab, var(--color-amber-500) 20%, transparent);
+    }
+  }
+
+  .to-amber-500\/20 {
+    --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+  }
+
   .to-amber-500\/35 {
     --tw-gradient-to: #f99c0059;
   }
@@ -36086,6 +36410,24 @@ if (typeof window !== "undefined") {
     background-clip: text;
   }
 
+  .fill-orange-400 {
+    fill: var(--color-orange-400);
+  }
+
+  .fill-orange-400\/20 {
+    fill: #ff8b1a33;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .fill-orange-400\/20 {
+      fill: color-mix(in oklab, var(--color-orange-400) 20%, transparent);
+    }
+  }
+
+  .fill-white {
+    fill: var(--color-white);
+  }
+
   .stroke-\[3\] {
     stroke-width: 3px;
   }
@@ -36096,6 +36438,10 @@ if (typeof window !== "undefined") {
 
   .object-cover {
     object-fit: cover;
+  }
+
+  .p-0 {
+    padding: 0;
   }
 
   .p-0\.5 {
@@ -36178,6 +36524,10 @@ if (typeof window !== "undefined") {
     padding-inline: calc(var(--spacing) * 8);
   }
 
+  .py-0 {
+    padding-block: 0;
+  }
+
   .py-0\.5 {
     padding-block: calc(var(--spacing) * .5);
   }
@@ -36218,6 +36568,10 @@ if (typeof window !== "undefined") {
     padding-block: calc(var(--spacing) * 10);
   }
 
+  .pt-0 {
+    padding-top: 0;
+  }
+
   .pt-0\.5 {
     padding-top: calc(var(--spacing) * .5);
   }
@@ -36256,6 +36610,10 @@ if (typeof window !== "undefined") {
 
   .pb-2 {
     padding-bottom: calc(var(--spacing) * 2);
+  }
+
+  .pb-2\.5 {
+    padding-bottom: calc(var(--spacing) * 2.5);
   }
 
   .pb-24 {
@@ -36312,14 +36670,6 @@ if (typeof window !== "undefined") {
   .text-xs {
     font-size: var(--text-xs);
     line-height: var(--tw-leading, var(--text-xs--line-height));
-  }
-
-  .text-\[7\.5px\] {
-    font-size: 7.5px;
-  }
-
-  .text-\[8px\] {
-    font-size: 8px;
   }
 
   .text-\[9px\] {
@@ -36418,8 +36768,8 @@ if (typeof window !== "undefined") {
     white-space: nowrap;
   }
 
-  .text-\[\#4F678E\] {
-    color: #4f678e;
+  .text-\[\#6C85AA\] {
+    color: #6c85aa;
   }
 
   .text-\[\#6E8AB5\] {
@@ -36434,12 +36784,12 @@ if (typeof window !== "undefined") {
     color: #8ca8d4;
   }
 
-  .text-\[\#9BB5DC\] {
-    color: #9bb5dc;
+  .text-\[\#8CA8D4\]\/20 {
+    color: oklab(72.6485% -.013259 -.0702843 / .2);
   }
 
-  .text-\[\#60A5FA\] {
-    color: #60a5fa;
+  .text-\[\#9BB5DC\] {
+    color: #9bb5dc;
   }
 
   .text-\[\#82B6FF\] {
@@ -36522,6 +36872,10 @@ if (typeof window !== "undefined") {
     color: var(--color-amber-400);
   }
 
+  .text-blue-300 {
+    color: var(--color-blue-300);
+  }
+
   .text-emerald-200 {
     color: var(--color-emerald-200);
   }
@@ -36568,28 +36922,8 @@ if (typeof window !== "undefined") {
     color: var(--color-purple-100);
   }
 
-  .text-purple-100\/90 {
-    color: #f3e8ffe6;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .text-purple-100\/90 {
-      color: color-mix(in oklab, var(--color-purple-100) 90%, transparent);
-    }
-  }
-
   .text-purple-200 {
     color: var(--color-purple-200);
-  }
-
-  .text-purple-200\/75 {
-    color: #e9d5ffbf;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .text-purple-200\/75 {
-      color: color-mix(in oklab, var(--color-purple-200) 75%, transparent);
-    }
   }
 
   .text-purple-200\/80 {
@@ -36609,16 +36943,6 @@ if (typeof window !== "undefined") {
   @supports (color: color-mix(in lab, red, red)) {
     .text-purple-200\/85 {
       color: color-mix(in oklab, var(--color-purple-200) 85%, transparent);
-    }
-  }
-
-  .text-purple-200\/90 {
-    color: #e9d5ffe6;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .text-purple-200\/90 {
-      color: color-mix(in oklab, var(--color-purple-200) 90%, transparent);
     }
   }
 
@@ -36698,6 +37022,16 @@ if (typeof window !== "undefined") {
     color: var(--color-white);
   }
 
+  .text-white\/20 {
+    color: #fff3;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-white\/20 {
+      color: color-mix(in oklab, var(--color-white) 20%, transparent);
+    }
+  }
+
   .text-zinc-200 {
     color: var(--color-zinc-200);
   }
@@ -36706,12 +37040,20 @@ if (typeof window !== "undefined") {
     text-transform: capitalize;
   }
 
+  .lowercase {
+    text-transform: lowercase;
+  }
+
   .uppercase {
     text-transform: uppercase;
   }
 
   .line-through {
     text-decoration-line: line-through;
+  }
+
+  .underline {
+    text-decoration-line: underline;
   }
 
   .accent-\[\#438DFF\] {
@@ -36768,11 +37110,6 @@ if (typeof window !== "undefined") {
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
-  .shadow-\[0_0_12px_rgba\(37\,99\,235\,0\.45\)\] {
-    --tw-shadow: 0 0 12px var(--tw-shadow-color, #2563eb73);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
   .shadow-\[0_0_12px_rgba\(67\,141\,255\,0\.45\)\] {
     --tw-shadow: 0 0 12px var(--tw-shadow-color, #438dff73);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
@@ -36793,16 +37130,6 @@ if (typeof window !== "undefined") {
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
-  .shadow-\[0_0_12px_rgba\(244\,63\,94\,0\.35\)\] {
-    --tw-shadow: 0 0 12px var(--tw-shadow-color, #f43f5e59);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
-  .shadow-\[0_0_12px_rgba\(249\,115\,22\,0\.35\)\] {
-    --tw-shadow: 0 0 12px var(--tw-shadow-color, #f9731659);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
   .shadow-\[0_0_12px_rgba\(251\,191\,36\,0\.3\)\] {
     --tw-shadow: 0 0 12px var(--tw-shadow-color, #fbbf244d);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
@@ -36815,6 +37142,21 @@ if (typeof window !== "undefined") {
 
   .shadow-\[0_0_14px_rgba\(59\,130\,246\,0\.55\)\] {
     --tw-shadow: 0 0 14px var(--tw-shadow-color, #3b82f68c);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
+  .shadow-\[0_0_14px_rgba\(67\,141\,255\,0\.35\)\] {
+    --tw-shadow: 0 0 14px var(--tw-shadow-color, #438dff59);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
+  .shadow-\[0_0_14px_rgba\(250\,204\,21\,0\.6\)\] {
+    --tw-shadow: 0 0 14px var(--tw-shadow-color, #facc1599);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
+  .shadow-\[0_0_14px_rgba\(250\,204\,21\,0\.45\)\] {
+    --tw-shadow: 0 0 14px var(--tw-shadow-color, #facc1573);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
@@ -36858,11 +37200,6 @@ if (typeof window !== "undefined") {
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
-  .shadow-\[0_0_16px_rgba\(244\,63\,94\,0\.28\)\] {
-    --tw-shadow: 0 0 16px var(--tw-shadow-color, #f43f5e47);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
   .shadow-\[0_0_16px_rgba\(251\,191\,36\,0\.5\)\] {
     --tw-shadow: 0 0 16px var(--tw-shadow-color, #fbbf2480);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
@@ -36870,11 +37207,6 @@ if (typeof window !== "undefined") {
 
   .shadow-\[0_0_16px_rgba\(251\,191\,36\,0\.16\)\] {
     --tw-shadow: 0 0 16px var(--tw-shadow-color, #fbbf2429);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
-  .shadow-\[0_0_16px_rgba\(251\,191\,36\,0\.45\)\] {
-    --tw-shadow: 0 0 16px var(--tw-shadow-color, #fbbf2473);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
@@ -36895,11 +37227,6 @@ if (typeof window !== "undefined") {
 
   .shadow-\[0_0_18px_rgba\(244\,63\,94\,0\.4\)\] {
     --tw-shadow: 0 0 18px var(--tw-shadow-color, #f43f5e66);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
-  .shadow-\[0_0_18px_rgba\(244\,63\,94\,0\.65\)\] {
-    --tw-shadow: 0 0 18px var(--tw-shadow-color, #f43f5ea6);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
@@ -36930,11 +37257,6 @@ if (typeof window !== "undefined") {
 
   .shadow-\[0_0_20px_rgba\(249\,115\,22\,0\.75\)\] {
     --tw-shadow: 0 0 20px var(--tw-shadow-color, #f97316bf);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
-  .shadow-\[0_0_20px_rgba\(251\,191\,36\,0\.3\)\] {
-    --tw-shadow: 0 0 20px var(--tw-shadow-color, #fbbf244d);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
@@ -37073,6 +37395,11 @@ if (typeof window !== "undefined") {
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
+  .shadow-\[0_4px_20px_rgba\(8\,20\,38\,0\.4\)\] {
+    --tw-shadow: 0 4px 20px var(--tw-shadow-color, #08142666);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
   .shadow-\[0_4px_20px_rgba\(67\,141\,255\,0\.55\)\] {
     --tw-shadow: 0 4px 20px var(--tw-shadow-color, #438dff8c);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
@@ -37083,18 +37410,8 @@ if (typeof window !== "undefined") {
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
-  .shadow-\[0_8px_28px_rgba\(126\,34\,206\,0\.28\)\] {
-    --tw-shadow: 0 8px 28px var(--tw-shadow-color, #7e22ce47);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
   .shadow-\[0_10px_32px_rgba\(126\,34\,206\,0\.3\)\] {
     --tw-shadow: 0 10px 32px var(--tw-shadow-color, #7e22ce4d);
-    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
-  }
-
-  .shadow-\[0_10px_32px_rgba\(190\,18\,60\,0\.25\)\] {
-    --tw-shadow: 0 10px 32px var(--tw-shadow-color, #be123c40);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
@@ -37158,16 +37475,6 @@ if (typeof window !== "undefined") {
     }
   }
 
-  .shadow-\[\#438DFF\]\/30 {
-    --tw-shadow-color: #438dff4d;
-  }
-
-  @supports (color: color-mix(in lab, red, red)) {
-    .shadow-\[\#438DFF\]\/30 {
-      --tw-shadow-color: color-mix(in oklab, oklab(65.4547% -.0354579 -.181482 / .3) var(--tw-shadow-alpha), transparent);
-    }
-  }
-
   .ring-\[\#82B6FF\]\/50 {
     --tw-ring-color: oklab(76.8979% -.0268436 -.115925 / .5);
   }
@@ -37222,6 +37529,10 @@ if (typeof window !== "undefined") {
     --tw-ring-color: var(--color-orange-500);
   }
 
+  .ring-rose-400 {
+    --tw-ring-color: var(--color-rose-400);
+  }
+
   .ring-rose-400\/70 {
     --tw-ring-color: #ff667fb3;
   }
@@ -37262,6 +37573,10 @@ if (typeof window !== "undefined") {
     --tw-ring-color: var(--color-white);
   }
 
+  .ring-zinc-300 {
+    --tw-ring-color: var(--color-zinc-300);
+  }
+
   .ring-zinc-300\/50 {
     --tw-ring-color: #d4d4d880;
   }
@@ -37284,6 +37599,11 @@ if (typeof window !== "undefined") {
 
   .ring-offset-\[\#0D1E38\] {
     --tw-ring-offset-color: #0d1e38;
+  }
+
+  .outline {
+    outline-style: var(--tw-outline-style);
+    outline-width: 1px;
   }
 
   .blur {
@@ -37365,6 +37685,11 @@ if (typeof window !== "undefined") {
 
   .backdrop-blur-sm {
     --tw-backdrop-blur: blur(var(--blur-sm));
+    -webkit-backdrop-filter: var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );
+    backdrop-filter: var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );
+  }
+
+  .backdrop-filter {
     -webkit-backdrop-filter: var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );
     backdrop-filter: var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );
   }
@@ -37494,8 +37819,8 @@ if (typeof window !== "undefined") {
       border-color: var(--color-slate-400);
     }
 
-    .hover\:bg-\[\#3B82F6\]:hover {
-      background-color: #3b82f6;
+    .hover\:bg-\[\#1E457F\]:hover {
+      background-color: #1e457f;
     }
 
     .hover\:bg-\[\#5A9CFF\]:hover {
@@ -37556,10 +37881,6 @@ if (typeof window !== "undefined") {
 
     .hover\:bg-rose-500:hover {
       background-color: var(--color-rose-500);
-    }
-
-    .hover\:bg-rose-600:hover {
-      background-color: var(--color-rose-600);
     }
 
     .hover\:bg-white\/10:hover {
@@ -37656,8 +37977,24 @@ if (typeof window !== "undefined") {
       display: none;
     }
 
+    .sm\:h-7 {
+      height: calc(var(--spacing) * 7);
+    }
+
+    .sm\:h-8 {
+      height: calc(var(--spacing) * 8);
+    }
+
     .sm\:h-9 {
       height: calc(var(--spacing) * 9);
+    }
+
+    .sm\:h-11 {
+      height: calc(var(--spacing) * 11);
+    }
+
+    .sm\:h-16 {
+      height: calc(var(--spacing) * 16);
     }
 
     .sm\:h-20 {
@@ -37668,12 +38005,32 @@ if (typeof window !== "undefined") {
       height: calc(var(--spacing) * 64);
     }
 
+    .sm\:w-7 {
+      width: calc(var(--spacing) * 7);
+    }
+
+    .sm\:w-8 {
+      width: calc(var(--spacing) * 8);
+    }
+
+    .sm\:w-11 {
+      width: calc(var(--spacing) * 11);
+    }
+
+    .sm\:w-16 {
+      width: calc(var(--spacing) * 16);
+    }
+
     .sm\:w-20 {
       width: calc(var(--spacing) * 20);
     }
 
     .sm\:w-auto {
       width: auto;
+    }
+
+    .sm\:max-w-sm {
+      max-width: var(--container-sm);
     }
 
     .sm\:grid-cols-2 {
@@ -37704,6 +38061,14 @@ if (typeof window !== "undefined") {
       justify-content: flex-end;
     }
 
+    .sm\:gap-2\.5 {
+      gap: calc(var(--spacing) * 2.5);
+    }
+
+    .sm\:gap-4 {
+      gap: calc(var(--spacing) * 4);
+    }
+
     .sm\:border-t-0 {
       border-top-style: var(--tw-border-style);
       border-top-width: 0;
@@ -37725,12 +38090,24 @@ if (typeof window !== "undefined") {
       padding: calc(var(--spacing) * 8);
     }
 
+    .sm\:px-4 {
+      padding-inline: calc(var(--spacing) * 4);
+    }
+
     .sm\:px-6 {
       padding-inline: calc(var(--spacing) * 6);
     }
 
     .sm\:pt-0 {
       padding-top: 0;
+    }
+
+    .sm\:pt-3\.5 {
+      padding-top: calc(var(--spacing) * 3.5);
+    }
+
+    .sm\:pb-3 {
+      padding-bottom: calc(var(--spacing) * 3);
     }
 
     .sm\:text-right {
@@ -37775,11 +38152,6 @@ if (typeof window !== "undefined") {
     .sm\:text-xl {
       font-size: var(--text-xl);
       line-height: var(--tw-leading, var(--text-xl--line-height));
-    }
-
-    .sm\:text-xs {
-      font-size: var(--text-xs);
-      line-height: var(--tw-leading, var(--text-xs--line-height));
     }
   }
 
@@ -38291,6 +38663,12 @@ if (typeof window !== "undefined") {
   syntax: "*";
   inherits: false;
   initial-value: 0 0 #0000;
+}
+
+@property --tw-outline-style {
+  syntax: "*";
+  inherits: false;
+  initial-value: solid;
 }
 
 @property --tw-blur {
