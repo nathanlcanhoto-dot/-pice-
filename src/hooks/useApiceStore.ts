@@ -578,7 +578,7 @@ function loadInitialStore(): ApiceStorageRoot {
     // Ignore storage error
   }
 
-  const starter = createBlankUser('Nathan', savedClass);
+  const starter = createBlankUser('Guerreiro', savedClass);
   return {
     version: 1,
     activeUserId: starter.profile.id,
@@ -915,7 +915,7 @@ export function useApiceStore() {
   }, [toast]);
 
   const rawActiveUser = store.users[store.activeUserId];
-  const activeUser = rawActiveUser || createBlankUser(store.activeUserId || 'Nathan', 'Disciplinado');
+  const activeUser = rawActiveUser || createBlankUser(store.activeUserId || 'Guerreiro', 'Disciplinado');
 
   // Migrate any legacy base64 photos from localStorage into IndexedDB (<= 300KB)
   useEffect(() => {
