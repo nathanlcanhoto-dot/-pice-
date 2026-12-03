@@ -234,20 +234,6 @@ export function getClassStandardAttackName(characterClass: CharacterClass): stri
   }
 }
 
-export function getClassStandardAttackName(characterClass: CharacterClass): string {
-  switch (characterClass) {
-    case 'Atleta':
-      return 'Soco Relâmpago';
-    case 'Empreendedor':
-      return 'Chuva de Moedas';
-    case 'Estudioso':
-      return 'Tacada de Livro';
-    case 'Disciplinado':
-    default:
-      return 'Soco Certo';
-  }
-}
-
 export const CAMPAIGN_ENEMIES_BY_BOSS: Record<BossId, readonly string[]> = {
   preguica: [
     'SOFÁ',

@@ -184,27 +184,6 @@ function inferActionClass(action: {
   return 'Disciplinado';
 }
 
-function inferActionClass(action: {
-  taskId: string;
-  category: AttributeKey;
-  characterClass?: CharacterClass;
-}): CharacterClass {
-  if (
-    action.characterClass &&
-    (ACTIVE_CLASSES as string[]).includes(action.characterClass)
-  ) {
-    return action.characterClass;
-  }
-  const idLower = (action.taskId || '').toLowerCase();
-  if (idLower.includes('atleta')) return 'Atleta';
-  if (idLower.includes('empreendedor')) return 'Empreendedor';
-  if (idLower.includes('estudioso')) return 'Estudioso';
-  if (idLower.includes('disciplinado')) return 'Disciplinado';
-  if (action.category === 'Força') return 'Atleta';
-  if (action.category === 'Finanças') return 'Empreendedor';
-  if (action.category === 'Conhecimento') return 'Estudioso';
-  return 'Disciplinado';
-}
 
 function extractMissionDatesForClass(
   tasks: TaskItem[],
