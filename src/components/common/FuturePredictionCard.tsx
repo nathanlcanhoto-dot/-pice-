@@ -28,7 +28,11 @@ export const FuturePredictionCard: React.FC<FuturePredictionCardProps> = ({
     const yesterday = shiftDateISO(today, -1);
     const currentLevelInfo = getLevelInfo(user.totalXp);
     const currentLevel = currentLevelInfo.level;
-    const currentStreak = computeStreak(user.consistencyLog, today);
+    const currentStreak = computeStreak(
+      user.consistencyLog,
+      today,
+      user.streakResetDate
+    );
 
     const workoutsToday = user.workouts.filter((w) => w.date === today).length;
     const trainedToday = workoutsToday > 0;

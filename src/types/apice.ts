@@ -172,7 +172,13 @@ export interface PersonalRecord {
   workoutId?: string;
 }
 
-export type BossId = 'preguica' | 'procrastinacao' | 'ansiedade' | 'distracao';
+export type BossId =
+  | 'preguica'
+  | 'distracao'
+  | 'procrastinacao'
+  | 'caos_financeiro'
+  | 'caos_final'
+  | 'ansiedade';
 
 export interface WeeklyBossDamageEvent {
   sourceKey: string;
@@ -181,10 +187,61 @@ export interface WeeklyBossDamageEvent {
   label: string;
 }
 
+export type RpgTargetId = 'boss' | 'minion1' | 'minion2' | 'minion3';
+
+export interface RpgCampaignEnemyDef {
+  index: number; // 0..49
+  typeIndex: number; // 0..9
+  name: string;
+  maxHp: number;
+}
+
+export interface RpgCampaignEnemyView {
+  index: number; // 0..49
+  typeIndex: number; // 0..9
+  name: string;
+  hp: number;
+  maxHp: number;
+  level?: number;
+  attackDamage?: number;
+  speed?: number;
+}
+
+export interface RpgEnemyTurnHit {
+  targetId: RpgTargetId;
+  targetName: string;
+  damage: number;
+}
+
+export interface RpgAttackBreakdown {
+  id: string;
+  damage: number;
+  swordDamage: number;
+  attrName: AttributeKey;
+  attrValue: number;
+  productivityPct: number;
+  classMultiplier: number;
+  shieldMultiplier: number;
+  immune?: boolean;
+  isCrit?: boolean;
+  atkPotionUsed?: boolean;
+  playerFirst?: boolean;
+  enemyFirstHits?: RpgEnemyTurnHit[];
+  enemyTurnHits?: RpgEnemyTurnHit[];
+  classSkillName?: string;
+  almaHealAmount?: number;
+  missionTitle: string;
+  targetId?: RpgTargetId;
+  targetName?: string;
+  timestamp: number;
+}
+
 export interface BossHitAnimationData {
   id: string;
   amount: number;
   isCrit: boolean;
+  isImmune?: boolean;
+  classSkillName?: string;
   label: string;
   timestamp: number;
 }
@@ -216,6 +273,8 @@ export interface BossCounterattackEvent {
   bossEmoji: string;
   xpLost: number;
   coinsLost: number;
+  playerHpLost?: number;
+  formulaDetail?: string;
   bossHealedHp: number;
   protectedBySupremeHunter: boolean;
   message: string;
@@ -228,10 +287,27 @@ export interface WeeklyBossState {
   bossId: BossId;
   bossName: string;
   bossEmoji: string;
+  weekNumber?: number; // 1, 2, 3, 4, 7
+  mainClass?: CharacterClass | 'Todas';
+  mainAttribute?: AttributeKey | 'Todos';
+  bossAttackDamage?: number;
+  rpgVersion?: number;
   baseHp: number;
   hpPenalty: number;
   healedHp?: number;
   maxHp: number;
+  minion1Hp?: number;
+  minion1MaxHp?: number;
+  minion2Hp?: number;
+  minion2MaxHp?: number;
+  campaignDefeatedCount?: number; // 0..50 campaign enemies defeated before Final Boss
+  campaignWaveIndex?: number; // current 3-minion battle wave index (only advances when all minions in wave die)
+  currentWaveEnemies?: RpgCampaignEnemyView[]; // active 3-minion battle slots
+  currentEnemyHp?: number; // HP of front active enemy (index = campaignDefeatedCount)
+  enemyLevel?: number; // current wave enemy level (matches player's active class level 1..99)
+  waveStarter?: 'player' | 'enemies'; // decided by Produtividade vs enemy speed
+  waveTurnPhase?: 'player' | 'enemies';
+  waveOpeningPending?: boolean; // true when enemies won speed check and haven't taken opening turn yet
   status: 'active' | 'defeated';
   defeatedAtDate?: string;
   defeatedInDays?: number;
@@ -249,9 +325,15 @@ export interface BossOutcomeModalData {
   defeatedInDays?: number;
   damagePct?: number;
   remainingHp?: number;
+  defeatedEnemiesCount?: number;
   xpDelta: number;
   coinsDelta: number;
+  coinsLost?: number;
+  hpLost?: number;
+  streakReset?: boolean;
+  escapeBanner?: string;
   titleUnlocked?: string;
+  nextBossLabel?: string;
 }
 
 export interface UnlockedTitlePopupData {
@@ -397,6 +479,30 @@ export interface ApiceUserData {
   equippedTitleId?: string;
   pendingTitleUnlock?: UnlockedTitlePopupData | null;
   pendingBossCounterattack?: BossCounterattackEvent | null;
+  rpgBossStage?: number;
+  rpgPlayerHp?: number;
+  swordDamage?: number;
+  lastClassChangeWeekISO?: string;
+  lastRpgAttack?: RpgAttackBreakdown | null;
+  guildClasses?: CharacterClass[];
+  usedAttackMissionIdsByDate?: Record<string, string[]>;
+  rpgActionQueue?: {
+    taskId: string;
+    date: string;
+    category: AttributeKey;
+    title: string;
+    characterClass?: CharacterClass;
+  }[];
+  rpgActionsMigrated?: boolean;
+  classXp?: Partial<Record<CharacterClass, number>>;
+  rpgInventory?: {
+    hpPotions: number;
+    atkPotions: number;
+    revives: number;
+  };
+  rpgAtkBuffActive?: boolean;
+  streakResetDate?: string;
+  lastBossEscapeMessage?: string | null;
 }
 
 export type DietGoalType = 'perder_peso' | 'ganhar_massa' | 'manter_definir';

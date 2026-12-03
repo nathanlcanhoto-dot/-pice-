@@ -195,6 +195,57 @@ export function getLevelInfo(totalXp: number): LevelInfo {
   };
 }
 
+export interface ClassLevelInfo {
+  level: number;
+  currentXpInLevel: number;
+  xpRequiredForNext: number;
+  xpRemainingToNext: number;
+  progressPct: number;
+  totalXp: number;
+  isMaxLevel: boolean;
+}
+
+export const MAX_CLASS_LEVEL = 99;
+
+/**
+ * Fórmula oficial por classe: XP pra subir = 50 + (nível atual x 10)
+ * NV 1->2: 60 | NV 2->3: 70 | NV 10->11: 150 | NV 50->51: 550 | NV 98->99: 1.030 (Total = 53.410 XP)
+ */
+export function xpNeededForClassLevel(level: number): number {
+  return 50 + level * 10;
+}
+
+export function getClassLevelInfo(classXp: number): ClassLevelInfo {
+  const safeXp = Math.max(0, Math.floor(classXp));
+  let level = 1;
+  let remaining = safeXp;
+
+  while (level < MAX_CLASS_LEVEL && remaining >= xpNeededForClassLevel(level)) {
+    remaining -= xpNeededForClassLevel(level);
+    level += 1;
+  }
+
+  const isMaxLevel = level >= MAX_CLASS_LEVEL;
+  const req = isMaxLevel ? 0 : xpNeededForClassLevel(level);
+  const currentInLvl = isMaxLevel ? 0 : Math.min(req, remaining);
+  const xpRemainingToNext = isMaxLevel ? 0 : Math.max(0, req - currentInLvl);
+  const progressPct = isMaxLevel
+    ? 100
+    : req > 0
+    ? Math.min(100, Math.round((currentInLvl / req) * 100))
+    : 100;
+
+  return {
+    level,
+    currentXpInLevel: currentInLvl,
+    xpRequiredForNext: req,
+    xpRemainingToNext,
+    progressPct,
+    totalXp: safeXp,
+    isMaxLevel,
+  };
+}
+
 export function getTodayISO(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -284,14 +335,20 @@ export function getDailyQuote(dateISO: string): DailyQuote {
 
 export function computeStreak(
   consistencyLog: Record<string, number>,
-  todayISO: string
+  todayISO: string,
+  streakResetDate?: string
 ): number {
-  const todayDone = (consistencyLog[todayISO] ?? 0) > 0;
+  const todayDone =
+    (consistencyLog[todayISO] ?? 0) > 0 &&
+    (!streakResetDate || todayISO > streakResetDate);
   let streak = 0;
   let offset = todayDone ? 0 : -1;
 
   while (true) {
     const checkDate = getRelativeDateISO(offset);
+    if (streakResetDate && checkDate <= streakResetDate) {
+      break;
+    }
     if ((consistencyLog[checkDate] ?? 0) > 0) {
       streak += 1;
       offset -= 1;
@@ -396,10 +453,7 @@ export function computeFinanceSummary(user: ApiceUserData): FinanceSummary {
 }
 
 export function computeAttributes(user: ApiceUserData): Record<AttributeKey, number> {
-  const clsMeta =
-    CHARACTER_CLASSES[user.profile.characterClass] || CHARACTER_CLASSES.Empreendedor;
-  const base = { ...clsMeta.bonuses };
-  const gain: Record<AttributeKey, number> = {
+  const result: Record<AttributeKey, number> = {
     Disciplina: 0,
     Saúde: 0,
     Força: 0,
@@ -409,26 +463,13 @@ export function computeAttributes(user: ApiceUserData): Record<AttributeKey, num
   };
 
   for (const ev of user.xpHistory) {
-    if (ev.xp > 0 && gain[ev.category] !== undefined) {
-      gain[ev.category] += Math.floor(ev.xp / 25);
+    if (ev.xp > 0 && ev.sourceKey.startsWith('task:') && result[ev.category] !== undefined) {
+      result[ev.category] += 1;
     }
   }
 
-  // Bonus from workouts
-  gain.Força += Math.floor(user.workouts.length * 1.5);
-  gain.Saúde += user.workouts.length;
-
-  // Bonus from financial reserves & goals
-  const reservesCount = user.transactions.filter(
-    (t) => t.type === 'reserva' || t.type === 'investimento'
-  ).length;
-  gain.Finanças +=
-    reservesCount * 2 +
-    user.goals.filter((g) => g.currentAmount >= g.targetAmount).length * 5;
-
-  const result = { ...base };
   for (const key of ATTRIBUTE_KEYS) {
-    result[key] = Math.min(999, base[key] + gain[key]);
+    result[key] = Math.min(999, result[key]);
   }
   return result;
 }
@@ -526,7 +567,7 @@ function getUniqueMissionCount(
 
 function buildMetricsContext(user: ApiceUserData) {
   const today = getTodayISO();
-  const currentStreak = computeStreak(user.consistencyLog, today);
+  const currentStreak = computeStreak(user.consistencyLog, today, user.streakResetDate);
   const maxStreak = Math.max(currentStreak, computeMaxStreak(user.consistencyLog));
   const finSummary = computeFinanceSummary(user);
   const reservesTotal = finSummary.reserved + finSummary.invested;

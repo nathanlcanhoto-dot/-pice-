@@ -5,6 +5,7 @@ import {
   createBlankUser,
   DEFAULT_CATEGORIES,
   getClassMissions,
+  getTaskOriginClass,
   isRoutineMasterTask,
 } from '../data/presets';
 import {
@@ -27,9 +28,13 @@ import {
   RecordComparisonMode,
   RecordUnlockPopupData,
   RecordUnit,
+  RpgAttackBreakdown,
+  RpgEnemyTurnHit,
+  RpgTargetId,
   TaskItem,
   Transaction,
   UserProfile,
+  WeeklyBossState,
   Workout,
   WorkoutExerciseEntry,
   WorkoutIntensity,
@@ -38,6 +43,7 @@ import {
 } from '../types/apice';
 import { createDefaultDietData, DIET_PLANS } from '../data/dietPlans';
 import {
+  clearIndexedDBVault,
   deduplicateUserData,
   mirrorStoreToIndexedDB,
   recoverStoreFromIndexedDB,
@@ -48,6 +54,7 @@ import {
   computeStreak,
   evaluateAchievementsForClass,
   evaluateAllClassProgress,
+  getClassLevelInfo,
   getLevelInfo,
   getTodayISO,
   MASTER_ACHIEVEMENT_ID,
@@ -55,15 +62,31 @@ import {
 import {
   BOSS_DAMAGE,
   BOSS_DEFEAT_PENALTY,
+  BOSS_ROSTER,
   BOSS_VICTORY_REWARDS,
-  applyBossDamageEvent,
+  CAMPAIGN_TOTAL_ENEMIES,
+  applyCampaignAttackDamage,
   buildDefeatOutcome,
   buildVictoryOutcome,
+  buildWaveEnemies,
+  calculateEnemyAttackDamageOnPlayer,
+  calculateRpgMissionDamage,
   createWeeklyBoss,
   evaluateWeeklyBoss,
+  getBossAttackDamageForLevel,
+  getBossMaxHpForLevel,
+  getBossTemplateForStage,
+  getClassStandardAttackName,
+  getGuildClassesForUser,
+  getMinionDamageForLevel,
+  getPlayerMaxHp,
+  getVisibleQueueEnemies,
   getWeekWindow,
+  hasCompleteGuildClasses,
   resolveBossCounterattackForToday,
+  resolveWaveTurnStarter,
   revokeBossDamageEvent,
+  shiftDateISO,
 } from '../utils/bossEngine';
 import {
   formatRecordMetricValue,
@@ -83,6 +106,7 @@ import {
   hasSupremeHunterDefense,
 } from '../data/titlesAndSkins';
 import { LevelUpCelebration } from '../components/common/LevelUpModal';
+import { ClassLevelUpCelebration } from '../components/common/ClassLevelUpModal';
 import {
   compressImageToMax300KB,
   deletePhotoBlob,
@@ -92,6 +116,30 @@ import { playBossAttackHit } from '../utils/feedbackEffects';
 
 const STORAGE_KEY = 'apice_platform_store_v1';
 const CLASS_STORAGE_KEY = 'apice_selected_class_v1';
+const FRESH_RESET_FLAG_KEY = 'apice_rpg_fresh_reset_v8';
+
+function wipeLegacyProgressIfNeeded(): boolean {
+  try {
+    if (localStorage.getItem(FRESH_RESET_FLAG_KEY) === 'done') {
+      return false;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('apice_') && k !== 'apice_app_settings_v1') {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
+    void clearIndexedDBVault();
+    localStorage.setItem(FRESH_RESET_FLAG_KEY, 'done');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function getCurrentTimeHHMM(): string {
   const now = new Date();
@@ -112,6 +160,50 @@ function isPresetOrLegacyTask(task: TaskItem): boolean {
     task.id.startsWith('starter-') ||
     task.id.startsWith('demo-t')
   );
+}
+
+function inferActionClass(action: {
+  taskId: string;
+  category: AttributeKey;
+  characterClass?: CharacterClass;
+}): CharacterClass {
+  if (
+    action.characterClass &&
+    (ACTIVE_CLASSES as string[]).includes(action.characterClass)
+  ) {
+    return action.characterClass;
+  }
+  const idLower = (action.taskId || '').toLowerCase();
+  if (idLower.includes('atleta')) return 'Atleta';
+  if (idLower.includes('empreendedor')) return 'Empreendedor';
+  if (idLower.includes('estudioso')) return 'Estudioso';
+  if (idLower.includes('disciplinado')) return 'Disciplinado';
+  if (action.category === 'Força') return 'Atleta';
+  if (action.category === 'Finanças') return 'Empreendedor';
+  if (action.category === 'Conhecimento') return 'Estudioso';
+  return 'Disciplinado';
+}
+
+function inferActionClass(action: {
+  taskId: string;
+  category: AttributeKey;
+  characterClass?: CharacterClass;
+}): CharacterClass {
+  if (
+    action.characterClass &&
+    (ACTIVE_CLASSES as string[]).includes(action.characterClass)
+  ) {
+    return action.characterClass;
+  }
+  const idLower = (action.taskId || '').toLowerCase();
+  if (idLower.includes('atleta')) return 'Atleta';
+  if (idLower.includes('empreendedor')) return 'Empreendedor';
+  if (idLower.includes('estudioso')) return 'Estudioso';
+  if (idLower.includes('disciplinado')) return 'Disciplinado';
+  if (action.category === 'Força') return 'Atleta';
+  if (action.category === 'Finanças') return 'Empreendedor';
+  if (action.category === 'Conhecimento') return 'Estudioso';
+  return 'Disciplinado';
 }
 
 function extractMissionDatesForClass(
@@ -262,10 +354,67 @@ function ensureWeeklyBossForUser(
 ): ApiceUserData {
   const { weekStartISO } = getWeekWindow(todayISO);
   let nextUser = user;
+  const stageIndex = Math.max(0, nextUser.rpgBossStage ?? 0);
+  const attrs = computeAttributes(nextUser);
+  const activeClassLevel = getClassLevelInfo(
+    nextUser.classXp?.[nextUser.profile.characterClass] ?? 0
+  ).level;
+  const maxPlayerHp = getPlayerMaxHp(activeClassLevel, attrs.Saúde);
+  const currentPlayerHp =
+    typeof nextUser.rpgPlayerHp === 'number'
+      ? Math.min(maxPlayerHp, Math.max(0, nextUser.rpgPlayerHp))
+      : maxPlayerHp;
+
+  nextUser = {
+    ...nextUser,
+    swordDamage: nextUser.swordDamage ?? 25,
+    rpgBossStage: stageIndex,
+    rpgPlayerHp: currentPlayerHp,
+    guildClasses: getGuildClassesForUser(nextUser),
+    rpgInventory: nextUser.rpgInventory ?? {
+      hpPotions: 0,
+      atkPotions: 0,
+      revives: 0,
+    },
+    rpgAtkBuffActive: Boolean(nextUser.rpgAtkBuffActive),
+  };
+
+  if (!nextUser.rpgActionsMigrated) {
+    const usedTodaySet = new Set(
+      nextUser.usedAttackMissionIdsByDate?.[todayISO] ?? []
+    );
+    const seededQueue = nextUser.tasks
+      .filter(
+        (t) =>
+          !isRoutineMasterTask(t) &&
+          t.completedDates.includes(todayISO) &&
+          !usedTodaySet.has(t.id)
+      )
+      .slice(0, 5)
+      .map((t) => ({
+        taskId: t.id,
+        date: todayISO,
+        category: t.category,
+        title: t.title,
+        characterClass: getTaskOriginClass(t),
+      }));
+    nextUser = {
+      ...nextUser,
+      rpgActionQueue: seededQueue,
+      rpgActionsMigrated: true,
+    };
+  }
+
   let boss = nextUser.weeklyBoss;
 
-  if (!boss) {
-    boss = createWeeklyBoss(todayISO, nextUser.nextBossHpPenalty ?? 0);
+  if (!boss || (boss.rpgVersion ?? 0) < 4) {
+    boss = createWeeklyBoss(
+      todayISO,
+      0,
+      stageIndex,
+      activeClassLevel,
+      attrs.Produtividade
+    );
     return {
       ...nextUser,
       weeklyBoss: boss,
@@ -273,35 +422,116 @@ function ensureWeeklyBossForUser(
     };
   }
 
-  // Week rolled over -> settle previous boss if needed and spawn new Monday boss
+  // Ensure wave state is populated & scaled on existing active campaign bosses
+  if (
+    boss.status === 'active' &&
+    (boss.campaignDefeatedCount ?? 0) < CAMPAIGN_TOTAL_ENEMIES &&
+    (!Array.isArray(boss.currentWaveEnemies) ||
+      boss.currentWaveEnemies.length === 0 ||
+      boss.currentWaveEnemies.every((e) => e.hp <= 0))
+  ) {
+    const defCount = Math.max(0, boss.campaignDefeatedCount ?? 0);
+    const waveStart = Math.floor(defCount / 3) * 3;
+    const seededWave = buildWaveEnemies(boss.bossId, waveStart, activeClassLevel).map((e) => {
+      if (e.index < defCount) return { ...e, hp: 0 };
+      if (e.index === defCount) {
+        return {
+          ...e,
+          hp: Math.max(1, Math.min(e.maxHp, boss?.currentEnemyHp ?? e.maxHp)),
+        };
+      }
+      return e;
+    });
+    const starter =
+      boss.waveStarter ?? resolveWaveTurnStarter(attrs.Produtividade, activeClassLevel);
+    boss = {
+      ...boss,
+      enemyLevel: activeClassLevel,
+      campaignWaveIndex: boss.campaignWaveIndex ?? Math.floor(defCount / 3),
+      currentWaveEnemies: seededWave,
+      waveStarter: starter,
+      waveTurnPhase: boss.waveTurnPhase ?? starter,
+      waveOpeningPending:
+        boss.waveOpeningPending !== undefined
+          ? boss.waveOpeningPending
+          : starter === 'enemies',
+    };
+  } else if (boss.status === 'active' && boss.enemyLevel !== activeClassLevel) {
+    // Keep minion & boss level always synced to player's active class level
+    const prevWave = boss.currentWaveEnemies ?? [];
+    const targetWave = buildWaveEnemies(
+      boss.bossId,
+      Math.floor((boss.campaignDefeatedCount ?? 0) / 3) * 3,
+      activeClassLevel
+    );
+    const rescaledWave = prevWave.map((e, idx) => {
+      const ref = targetWave[idx];
+      if (!ref) return { ...e, level: activeClassLevel };
+      if (e.hp <= 0) return { ...ref, index: e.index, typeIndex: e.typeIndex, name: e.name, hp: 0 };
+      const ratio = e.maxHp > 0 ? e.hp / e.maxHp : 1;
+      return {
+        ...ref,
+        index: e.index,
+        typeIndex: e.typeIndex,
+        name: e.name,
+        hp: Math.max(1, Math.min(ref.maxHp, Math.round(ref.maxHp * ratio))),
+      };
+    });
+    const isBossPhase = (boss.campaignDefeatedCount ?? 0) >= CAMPAIGN_TOTAL_ENEMIES;
+    const syncedBossHp = isBossPhase ? getBossMaxHpForLevel(activeClassLevel) : boss.maxHp;
+    boss = {
+      ...boss,
+      enemyLevel: activeClassLevel,
+      bossAttackDamage: getBossAttackDamageForLevel(activeClassLevel),
+      baseHp: isBossPhase ? syncedBossHp : boss.baseHp,
+      maxHp: syncedBossHp,
+      currentWaveEnemies: rescaledWave.length > 0 ? rescaledWave : boss.currentWaveEnemies,
+    };
+  }
+
+  // Week rolled over (Monday 00:00+) -> settle previous boss and enter next Boss immediately
   if (boss.weekStartISO < weekStartISO) {
-    let penaltyForNewWeek = 0;
     let outcome = nextUser.pendingBossOutcome ?? null;
+    let nextStage = stageIndex;
+    let nextPlayerHp = currentPlayerHp;
+    let nextCoins = nextUser.coins ?? 0;
+    let nextStreakResetDate = nextUser.streakResetDate;
+    let escapeMessage = nextUser.lastBossEscapeMessage ?? null;
 
     if (boss.status === 'active') {
       const prevEval = evaluateWeeklyBoss(boss, boss.weekEndISO);
-      const hadActivity =
-        prevEval.totalDamageDealt > 0 || (boss.visitDates?.length ?? 0) > 0;
-      if (prevEval.remainingHp > 0 && hadActivity) {
-        penaltyForNewWeek = BOSS_DEFEAT_PENALTY.NEXT_HP_BONUS;
-        outcome = buildDefeatOutcome(boss, prevEval);
-        nextUser = {
-          ...nextUser,
-          totalXp: Math.max(0, nextUser.totalXp - BOSS_DEFEAT_PENALTY.XP_LOSS),
-        };
-      }
+      nextStage = stageIndex + 1;
+      nextPlayerHp = Math.max(0, currentPlayerHp - BOSS_DEFEAT_PENALTY.HP_LOSS);
+      nextCoins = Math.max(0, nextCoins - BOSS_DEFEAT_PENALTY.COINS_LOSS);
+      nextStreakResetDate = shiftDateISO(weekStartISO, -1);
+      escapeMessage =
+        'Você não matou o Boss a tempo! Ele escapou. -100 HP / -200 moedas';
+      outcome = buildDefeatOutcome(boss, prevEval, nextStage);
+    } else {
+      escapeMessage = null;
     }
 
-    const newBoss = createWeeklyBoss(todayISO, penaltyForNewWeek);
+    const newBoss = createWeeklyBoss(
+      todayISO,
+      0,
+      nextStage,
+      activeClassLevel,
+      attrs.Produtividade
+    );
     return {
       ...nextUser,
+      rpgBossStage: nextStage,
+      rpgPlayerHp: nextPlayerHp,
+      coins: nextCoins,
+      streakResetDate: nextStreakResetDate,
+      lastBossEscapeMessage: escapeMessage,
       weeklyBoss: newBoss,
       nextBossHpPenalty: 0,
       pendingBossOutcome: outcome,
     };
   }
 
-  // Same week: record today's visit so stored damage from yesterday can apply cleanly
+  // Same week: record today's visit
   const visits = boss.visitDates ?? [];
   if (!visits.includes(todayISO) && todayISO >= boss.weekStartISO && todayISO <= boss.weekEndISO) {
     boss = {
@@ -310,11 +540,17 @@ function ensureWeeklyBossForUser(
     };
   }
 
-  // Check victory transition
+  // Check victory transition (must defeat all 50 campaign enemies + Boss)
   if (boss.status === 'active') {
     const evalNow = evaluateWeeklyBoss(boss, todayISO);
-    if (evalNow.remainingHp <= 0) {
+    const defeatedAllCampaign =
+      (boss.campaignDefeatedCount ?? 0) >= CAMPAIGN_TOTAL_ENEMIES;
+    if (defeatedAllCampaign && evalNow.remainingHp <= 0) {
       const defeatedInDays = Math.max(1, evalNow.attackedDaysCount);
+      const template =
+        BOSS_ROSTER.find((b) => b.id === boss!.bossId) ??
+        getBossTemplateForStage(stageIndex);
+
       boss = {
         ...boss,
         status: 'defeated',
@@ -329,51 +565,78 @@ function ensureWeeklyBossForUser(
         new Set([...(nextUser.bossDefeatedDates ?? []), todayISO])
       );
 
-      const winKey = `boss-win:${boss.weekStartISO}`;
+      const winKey = `boss-win:${boss.weekStartISO}:${boss.bossId}:${stageIndex}`;
       const alreadyRewarded = nextUser.xpHistory.some(
         (ev) => ev.sourceKey === winKey
       );
+      const nextStage = stageIndex + 1;
+
       if (!alreadyRewarded) {
         nextUser = grantXpAtomic(
           nextUser,
           winKey,
           `Boss derrotado: ${boss.bossName}`,
           'Disciplina',
-          BOSS_VICTORY_REWARDS.XP,
+          template.xpReward,
           todayISO
         );
         const unlockedSet = new Set(nextUser.unlockedCosmetics ?? []);
         unlockedSet.add(BOSS_VICTORY_REWARDS.TITLE_ID);
+        const updatedAttrs = computeAttributes(nextUser);
+        const updatedClassLvl = getClassLevelInfo(
+          nextUser.classXp?.[nextUser.profile.characterClass] ?? 0
+        ).level;
+        const healedPlayerMaxHp = getPlayerMaxHp(updatedClassLvl, updatedAttrs.Saúde);
         nextUser = {
           ...nextUser,
-          coins: (nextUser.coins ?? 0) + BOSS_VICTORY_REWARDS.COINS,
+          coins: (nextUser.coins ?? 0) + template.coinsReward,
           unlockedCosmetics: Array.from(unlockedSet),
           defeatedBossIds: nextDefeatedBossIds,
           bossDefeatedDates: nextBossDefeatedDates,
-          pendingBossOutcome: buildVictoryOutcome(boss, defeatedInDays),
+          rpgBossStage: nextStage,
+          rpgPlayerHp: healedPlayerMaxHp,
+          lastBossEscapeMessage: null,
+          pendingBossOutcome: buildVictoryOutcome(boss, defeatedInDays, stageIndex),
         };
       } else {
         nextUser = {
           ...nextUser,
           defeatedBossIds: nextDefeatedBossIds,
           bossDefeatedDates: nextBossDefeatedDates,
+          rpgBossStage: nextStage,
         };
       }
     } else {
-      // Boss counterattack check if user missed 2+ consecutive days before today
+      // Missed yesterday (or 3 days without mission => defeat!)
+      const yesterdayISO = shiftDateISO(todayISO, -1);
+      const userHasActivityYesterday =
+        (nextUser.consistencyLog?.[yesterdayISO] ?? 0) > 0 ||
+        nextUser.workouts.some((w) => w.date === yesterdayISO);
+
+      const activeMissionDates = Object.entries(nextUser.consistencyLog ?? {})
+        .filter(([, xp]) => xp > 0)
+        .map(([d]) => d)
+        .sort();
+      const lastActiveDateISO =
+        activeMissionDates.length > 0
+          ? activeMissionDates[activeMissionDates.length - 1]
+          : undefined;
+
       const { updatedBoss, counterattack } = resolveBossCounterattackForToday(
         boss,
-        nextUser.totalXp,
-        nextUser.coins ?? 0,
+        attrs.Disciplina,
+        userHasActivityYesterday,
         hasSupremeHunterDefense(nextUser),
-        todayISO
+        todayISO,
+        maxPlayerHp,
+        lastActiveDateISO
       );
       boss = updatedBoss;
       if (counterattack) {
+        const hpLost = counterattack.playerHpLost ?? 0;
         nextUser = {
           ...nextUser,
-          totalXp: Math.max(0, nextUser.totalXp - counterattack.xpLost),
-          coins: Math.max(0, (nextUser.coins ?? 0) - counterattack.coinsLost),
+          rpgPlayerHp: Math.max(0, currentPlayerHp - hpLost),
           pendingBossCounterattack: counterattack,
         };
       }
@@ -397,26 +660,6 @@ function migrateUserIfNeeded(user: ApiceUserData): ApiceUserData {
       characterClass: safeClass,
     },
   };
-
-  if (nextUser.weeklyBoss && nextUser.weeklyBoss.baseHp < 2000) {
-    const defaultHp =
-      nextUser.weeklyBoss.bossId === 'preguica'
-        ? 3000
-        : nextUser.weeklyBoss.bossId === 'procrastinacao'
-        ? 3100
-        : nextUser.weeklyBoss.bossId === 'ansiedade'
-        ? 3200
-        : 3500;
-    const penalty = nextUser.weeklyBoss.hpPenalty ?? 0;
-    nextUser = {
-      ...nextUser,
-      weeklyBoss: {
-        ...nextUser.weeklyBoss,
-        baseHp: defaultHp,
-        maxHp: defaultHp + penalty,
-      },
-    };
-  }
 
   nextUser = reconcileFinancesAndGoals(nextUser);
 
@@ -560,6 +803,26 @@ function migrateUserIfNeeded(user: ApiceUserData): ApiceUserData {
           claimedDietRewards: Array.isArray(nextUser.diet.claimedDietRewards) ? nextUser.diet.claimedDietRewards : [],
         }
       : createDefaultDietData(),
+    classXp: nextUser.classXp ?? (() => {
+      const initialClassXp: Partial<Record<CharacterClass, number>> = {
+        Atleta: 0,
+        Empreendedor: 0,
+        Estudioso: 0,
+        Disciplinado: 0,
+      };
+      for (const ev of nextUser.xpHistory) {
+        if (ev.sourceKey.startsWith('task:cls-atleta-')) {
+          initialClassXp.Atleta = (initialClassXp.Atleta ?? 0) + ev.xp;
+        } else if (ev.sourceKey.startsWith('task:cls-empreendedor-')) {
+          initialClassXp.Empreendedor = (initialClassXp.Empreendedor ?? 0) + ev.xp;
+        } else if (ev.sourceKey.startsWith('task:cls-estudioso-')) {
+          initialClassXp.Estudioso = (initialClassXp.Estudioso ?? 0) + ev.xp;
+        } else if (ev.sourceKey.startsWith('task:cls-disciplinado-')) {
+          initialClassXp.Disciplinado = (initialClassXp.Disciplinado ?? 0) + ev.xp;
+        }
+      }
+      return initialClassXp;
+    })(),
     classProgress: buildUpdatedClassProgress(nextUser, safeClass),
   };
 
@@ -574,36 +837,33 @@ function migrateUserIfNeeded(user: ApiceUserData): ApiceUserData {
 }
 
 function loadInitialStore(): ApiceStorageRoot {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ApiceStorageRoot;
-      if (parsed && parsed.users && parsed.activeUserId && parsed.users[parsed.activeUserId]) {
-        const migratedUsers: Record<string, ApiceUserData> = {};
-        for (const [uid, u] of Object.entries(parsed.users)) {
-          migratedUsers[uid] = migrateUserIfNeeded(u);
+  const didWipe = wipeLegacyProgressIfNeeded();
+
+  if (!didWipe) {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ApiceStorageRoot;
+        if (parsed && parsed.users && parsed.activeUserId && parsed.users[parsed.activeUserId]) {
+          const migratedUsers: Record<string, ApiceUserData> = {};
+          for (const [uid, u] of Object.entries(parsed.users)) {
+            migratedUsers[uid] = migrateUserIfNeeded(u);
+          }
+          return {
+            ...parsed,
+            users: migratedUsers,
+          };
         }
-        return {
-          ...parsed,
-          users: migratedUsers,
-        };
       }
+    } catch (err) {
+      console.error('Erro ao ler dados locais da ÁPICE:', err);
     }
-  } catch (err) {
-    console.error('Erro ao ler dados locais da ÁPICE:', err);
   }
 
-  let savedClass: CharacterClass = 'Disciplinado';
-  try {
-    const cls = localStorage.getItem(CLASS_STORAGE_KEY);
-    if (cls) {
-      savedClass = normalizeCharacterClass(cls);
-    }
-  } catch {
-    // Ignore storage error
-  }
-
-  const starter = createBlankUser('Guerreiro', savedClass);
+  const starter = ensureWeeklyBossForUser(
+    createBlankUser('Guerreiro', 'Atleta'),
+    getTodayISO()
+  );
   return {
     version: 1,
     activeUserId: starter.profile.id,
@@ -715,7 +975,7 @@ function grantXpAtomic(
     ...user.consistencyLog,
     [date]: (user.consistencyLog[date] ?? 0) + safeXp,
   };
-  const currentStreak = computeStreak(nextConsistencyLog, date);
+  const currentStreak = computeStreak(nextConsistencyLog, date, user.streakResetDate);
   if (currentStreak >= 7) {
     const milestone = Math.floor(currentStreak / 7) * 7;
     if (!nextClaimedStreak.includes(milestone)) {
@@ -732,7 +992,7 @@ function grantXpAtomic(
     equippedCosmetics: nextEquipped,
     highestLevelReached: highestLvl,
     claimedStreakRewards: nextClaimedStreak,
-    xpHistory: [event, ...user.xpHistory].slice(0, 300),
+    xpHistory: [event, ...user.xpHistory].slice(0, 1500),
     consistencyLog: nextConsistencyLog,
   };
 }
@@ -759,7 +1019,7 @@ function revokeXpAtomic(user: ApiceUserData, sourceKey: string): ApiceUserData {
 
 function syncChallenges(user: ApiceUserData): ApiceUserData {
   const today = getTodayISO();
-  const streak = computeStreak(user.consistencyLog, today);
+  const streak = computeStreak(user.consistencyLog, today, user.streakResetDate);
   const workoutsCount = user.workouts.length;
   const reservesCount = user.transactions.filter(
     (t) => t.type === 'reserva' || t.type === 'investimento'
@@ -880,6 +1140,7 @@ export function useApiceStore() {
   const [toast, setToast] = useState<string | null>(null);
   const [unlockQueue, setUnlockQueue] = useState<Achievement[]>([]);
   const [levelUpQueue, setLevelUpQueue] = useState<LevelUpCelebration[]>([]);
+  const [classLevelUpQueue, setClassLevelUpQueue] = useState<ClassLevelUpCelebration[]>([]);
   const [routineMasterUnlockedAt, setRoutineMasterUnlockedAt] = useState<number>(0);
   const [bossHit, setBossHit] = useState<BossHitAnimationData | null>(null);
   const [critFlashAt, setCritFlashAt] = useState<number>(0);
@@ -900,12 +1161,13 @@ export function useApiceStore() {
     };
   }, []);
 
-  // Attempt IndexedDB recovery only if localStorage had no prior user state
+  // Attempt IndexedDB recovery only if localStorage had no prior user state AND no fresh reset
   useEffect(() => {
     if (hasAttemptedRecoveryRef.current) return;
     hasAttemptedRecoveryRef.current = true;
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
+    const freshDone = localStorage.getItem(FRESH_RESET_FLAG_KEY) === 'done';
+    if (!raw && !freshDone) {
       recoverStoreFromIndexedDB().then((recovered) => {
         if (recovered) {
           const migratedUsers: Record<string, ApiceUserData> = {};
@@ -945,6 +1207,24 @@ export function useApiceStore() {
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Clear transient bossHit right after animation window so switching tabs never replays an old attack
+  useEffect(() => {
+    if (!bossHit) return;
+    const t = setTimeout(() => {
+      setBossHit((curr) => (curr?.id === bossHit.id ? null : curr));
+    }, 1150);
+    return () => clearTimeout(t);
+  }, [bossHit]);
+
+  // Clear transient bossHit right after animation window so switching tabs never replays an old attack
+  useEffect(() => {
+    if (!bossHit) return;
+    const t = setTimeout(() => {
+      setBossHit((curr) => (curr?.id === bossHit.id ? null : curr));
+    }, 1150);
+    return () => clearTimeout(t);
+  }, [bossHit]);
 
   const rawActiveUser = store.users[store.activeUserId];
   const activeUser = rawActiveUser || createBlankUser(store.activeUserId || 'Guerreiro', 'Disciplinado');
@@ -1051,7 +1331,11 @@ export function useApiceStore() {
         const prevTodayXp = current.consistencyLog[today] ?? 0;
         const nextTodayXp = updated.consistencyLog[today] ?? 0;
         if (prevTodayXp === 0 && nextTodayXp > 0) {
-          const streak = computeStreak(updated.consistencyLog, today);
+          const streak = computeStreak(
+            updated.consistencyLog,
+            today,
+            updated.streakResetDate
+          );
           setTimeout(() => {
             notify(`Streak mantido! 🔥 ${streak} ${streak === 1 ? 'dia seguido' : 'dias seguidos'}, continue amanhã!`);
           }, 100);
@@ -1073,11 +1357,13 @@ export function useApiceStore() {
     [notify]
   );
 
-  // Tasks & Habits
+  // Tasks & Habits (completing a mission grants XP and +1 Available RPG Attack)
   const toggleTaskCompletion = useCallback(
     (taskId: string, date: string = getTodayISO()) => {
       let feedback = '';
       let triggeredMasterUnlock = false;
+      let triggeredHit: BossHitAnimationData | null = null;
+      const classLevelUpsBuffer: ClassLevelUpCelebration[] = [];
 
       updateActiveUser((user) => {
         const target = user.tasks.find((t) => t.id === taskId);
@@ -1090,7 +1376,9 @@ export function useApiceStore() {
 
         const isDone = target.completedDates.includes(date);
         const sourceKey = `task:${taskId}:${date}`;
+        const atkSourceKey = `atk:${taskId}:${date}`;
         const classSlug = user.profile.characterClass.toLowerCase();
+        const missionOriginClass = getTaskOriginClass(target);
 
         let nextTasks = user.tasks.map((t) => {
           if (t.id !== taskId) return t;
@@ -1105,15 +1393,35 @@ export function useApiceStore() {
         let updatedUser: ApiceUserData;
         if (isDone) {
           feedback = `Missão desmarcada (${target.xp} XP estornados)`;
+          const hadXpEntry = user.xpHistory.some((ev) => ev.sourceKey === sourceKey);
           const revoked = revokeXpAtomic({ ...user, tasks: nextTasks }, sourceKey);
-          updatedUser = revoked.weeklyBoss
-            ? {
-                ...revoked,
-                weeklyBoss: revokeBossDamageEvent(revoked.weeklyBoss, sourceKey),
-              }
-            : revoked;
+          const prevClsXp = Math.max(0, revoked.classXp?.[missionOriginClass] ?? 0);
+          const nextClsXp = hadXpEntry
+            ? Math.max(0, prevClsXp - target.xp)
+            : prevClsXp;
+          const nextActionQueue = (revoked.rpgActionQueue ?? []).filter(
+            (q) => !(q.taskId === taskId && q.date === date)
+          );
+          let nextBoss = revoked.weeklyBoss;
+          if (nextBoss) {
+            nextBoss = revokeBossDamageEvent(nextBoss, sourceKey);
+            nextBoss = revokeBossDamageEvent(nextBoss, atkSourceKey);
+          }
+          updatedUser = {
+            ...revoked,
+            classXp: {
+              ...(revoked.classXp ?? {}),
+              [missionOriginClass]: nextClsXp,
+            },
+            rpgActionQueue: nextActionQueue,
+            weeklyBoss: nextBoss,
+            lastRpgAttack:
+              revoked.lastRpgAttack?.missionTitle === target.title
+                ? null
+                : revoked.lastRpgAttack,
+          };
         } else {
-          feedback = `+${target.xp} XP · ${target.title}`;
+          const alreadyHadXpEntry = user.xpHistory.some((ev) => ev.sourceKey === sourceKey);
           const granted = grantXpAtomic(
             { ...user, tasks: nextTasks },
             sourceKey,
@@ -1122,15 +1430,86 @@ export function useApiceStore() {
             target.xp,
             date
           );
-          const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(date);
+
+          const prevClsXp = Math.max(0, granted.classXp?.[missionOriginClass] ?? 0);
+          const oldClsLevel = getClassLevelInfo(prevClsXp).level;
+          const nextClsXp = !alreadyHadXpEntry ? prevClsXp + target.xp : prevClsXp;
+          const newClsLevel = getClassLevelInfo(nextClsXp).level;
+          if (newClsLevel > oldClsLevel) {
+            classLevelUpsBuffer.push({
+              id: `cls-lvl-${missionOriginClass}-${newClsLevel}-${Date.now()}`,
+              characterClass: missionOriginClass,
+              newLevel: newClsLevel,
+              classTotalXp: nextClsXp,
+            });
+          }
+
+          // Finanças generates gold when completing Finanças missions
+          const preAttrs = computeAttributes(user);
+          const postAttrs = computeAttributes(granted);
+          const financasGoldBonus =
+            !alreadyHadXpEntry && target.category === 'Finanças'
+              ? 5 + Math.floor(postAttrs.Finanças / 5)
+              : 0;
+
+          // Scale player HP cleanly when Saúde / Class level raises Max HP
+          const oldActiveLvl = getClassLevelInfo(
+            user.classXp?.[user.profile.characterClass] ?? 0
+          ).level;
+          const newActiveLvl =
+            missionOriginClass === user.profile.characterClass
+              ? newClsLevel
+              : oldActiveLvl;
+          const oldMaxHp = getPlayerMaxHp(oldActiveLvl, preAttrs.Saúde);
+          const newMaxHp = getPlayerMaxHp(newActiveLvl, postAttrs.Saúde);
+          const hpIncrease = Math.max(0, newMaxHp - oldMaxHp);
+          const nextHp =
+            (granted.rpgPlayerHp ?? oldMaxHp) > 0
+              ? Math.min(newMaxHp, (granted.rpgPlayerHp ?? oldMaxHp) + hpIncrease)
+              : 0;
+
+          const currentQueue = granted.rpgActionQueue ?? [];
+          const classQueue = currentQueue.filter(
+            (q) => inferActionClass(q) === missionOriginClass
+          );
+          const usedToday = granted.usedAttackMissionIdsByDate?.[date] ?? [];
+          const alreadyQueued = currentQueue.some(
+            (q) => q.taskId === taskId && q.date === date
+          );
+          let nextQueue = currentQueue;
+          if (classQueue.length < 5 && !alreadyQueued && !usedToday.includes(taskId)) {
+            nextQueue = [
+              ...currentQueue,
+              {
+                taskId,
+                date,
+                category: target.category,
+                title: target.title,
+                characterClass: missionOriginClass,
+              },
+            ];
+            const nextClassCount = classQueue.length + 1;
+            feedback = `+${target.xp} XP · ${target.title}${
+              financasGoldBonus > 0 ? ` · +${financasGoldBonus} ouro` : ''
+            } · ⚔️ Ataques (${missionOriginClass}): ${nextClassCount}/5`;
+          } else if (usedToday.includes(taskId)) {
+            feedback = `+${target.xp} XP · ${target.title} (ataque desta missão já usado hoje)`;
+          } else if (classQueue.length >= 5) {
+            feedback = `+${target.xp} XP · ${target.title} (${missionOriginClass} 5/5 — ataque para liberar espaço!)`;
+          } else {
+            feedback = `+${target.xp} XP · ${target.title}`;
+          }
+
           updatedUser = {
             ...granted,
-            weeklyBoss: applyBossDamageEvent(ensuredBoss, {
-              sourceKey,
-              date,
-              amount: BOSS_DAMAGE.MISSION_NORMAL,
-              label: target.title,
-            }),
+            coins: (granted.coins ?? 0) + financasGoldBonus,
+            rpgPlayerHp: nextHp,
+            classXp: {
+              ...(granted.classXp ?? {}),
+              [missionOriginClass]: nextClsXp,
+            },
+            rpgActionQueue: nextQueue,
+            guildClasses: getGuildClassesForUser(granted),
           };
         }
 
@@ -1146,9 +1525,13 @@ export function useApiceStore() {
         if (masterTask) {
           const masterWasDone = masterTask.completedDates.includes(date);
           const masterSourceKey = `task:${masterTask.id}:${date}`;
+          const masterClass = getTaskOriginClass(masterTask);
 
           if (all39Done && !masterWasDone) {
             triggeredMasterUnlock = true;
+            const masterHadXp = updatedUser.xpHistory.some(
+              (ev) => ev.sourceKey === masterSourceKey
+            );
             nextTasks = nextTasks.map((t) =>
               t.id === masterTask.id
                 ? { ...t, completedDates: [...t.completedDates, date] }
@@ -1162,15 +1545,98 @@ export function useApiceStore() {
               300,
               date
             );
-            const ensuredBoss = updatedUser.weeklyBoss ?? createWeeklyBoss(date);
+            if (!masterHadXp) {
+              const prevMasterClsXp = Math.max(0, updatedUser.classXp?.[masterClass] ?? 0);
+              const oldMasterClsLvl = getClassLevelInfo(prevMasterClsXp).level;
+              const nextMasterClsXp = prevMasterClsXp + 300;
+              const newMasterClsLvl = getClassLevelInfo(nextMasterClsXp).level;
+              if (newMasterClsLvl > oldMasterClsLvl) {
+                classLevelUpsBuffer.push({
+                  id: `cls-lvl-${masterClass}-${newMasterClsLvl}-${Date.now()}-m`,
+                  characterClass: masterClass,
+                  newLevel: newMasterClsLvl,
+                  classTotalXp: nextMasterClsXp,
+                });
+              }
+              updatedUser = {
+                ...updatedUser,
+                classXp: {
+                  ...(updatedUser.classXp ?? {}),
+                  [masterClass]: nextMasterClsXp,
+                },
+              };
+            }
+            const activeClsLevelMaster = getClassLevelInfo(
+              updatedUser.classXp?.[updatedUser.profile.characterClass] ?? 0
+            ).level;
+            const ensuredBoss =
+              updatedUser.weeklyBoss ??
+              createWeeklyBoss(
+                date,
+                0,
+                updatedUser.rpgBossStage ?? 0,
+                activeClsLevelMaster,
+                computeAttributes(updatedUser).Produtividade
+              );
+            const attrsMaster = computeAttributes(updatedUser);
+            const masterBreakdown = calculateRpgMissionDamage({
+              classLevel: activeClsLevelMaster,
+              forcaValue: attrsMaster.Força,
+              conhecimentoValue: attrsMaster.Conhecimento,
+              atkPotionActive: false,
+              attrName: masterTask.category,
+              attrValue: attrsMaster[masterTask.category] ?? 0,
+              productivityValue: attrsMaster.Produtividade ?? 0,
+              userClass: updatedUser.profile.characterClass,
+              boss: ensuredBoss,
+              hasAllGuildClasses: hasCompleteGuildClasses(updatedUser),
+              missionTitle: 'Crítico #40: Rotina Completa',
+            });
+            const critDamage = masterBreakdown.immune
+              ? 0
+              : Math.max(BOSS_DAMAGE.MISSION_40_CRIT, masterBreakdown.damage);
+            const critBreakdown = {
+              ...masterBreakdown,
+              isCrit: !masterBreakdown.immune,
+              damage: critDamage,
+              targetId: 'boss' as RpgTargetId,
+              targetName: ensuredBoss.bossName,
+            };
+            const campaignRes = masterBreakdown.immune
+              ? {
+                  updatedBoss: ensuredBoss,
+                  hitTargetName: ensuredBoss.bossName,
+                  hitFinalBoss: false,
+                }
+              : applyCampaignAttackDamage(
+                  ensuredBoss,
+                  critDamage,
+                  masterSourceKey,
+                  date,
+                  'Crítico #40: Rotina Completa',
+                  'minion1',
+                  activeClsLevelMaster,
+                  attrsMaster.Produtividade
+                );
+
+            triggeredHit = {
+              id: critBreakdown.id,
+              amount: critDamage,
+              isCrit: !masterBreakdown.immune,
+              isImmune: masterBreakdown.immune,
+              label: masterBreakdown.immune
+                ? `Imune! Troque para ${ensuredBoss.mainClass}`
+                : 'Crítico #40: Rotina Completa',
+              timestamp: critBreakdown.timestamp,
+            };
+
             updatedUser = {
               ...updatedUser,
-              weeklyBoss: applyBossDamageEvent(ensuredBoss, {
-                sourceKey: masterSourceKey,
-                date,
-                amount: BOSS_DAMAGE.MISSION_40_CRIT,
-                label: 'Crítico #40: Rotina Completa',
-              }),
+              lastRpgAttack: {
+                ...critBreakdown,
+                targetName: campaignRes.hitTargetName,
+              },
+              weeklyBoss: campaignRes.updatedBoss,
             };
             const nextCompletedAll = Array.from(
               new Set([...(updatedUser.completedAllMissionsDays ?? []), date])
@@ -1189,15 +1655,20 @@ export function useApiceStore() {
                   date,
                 ],
               };
-              feedback += ' · 🏆 Rotina Completa! +300 XP, +100 moedas e -200 HP Crítico no Boss!';
+              feedback += masterBreakdown.immune
+                ? ` · 🏆 Rotina Completa! +300 XP, +100 moedas`
+                : ` · 🏆 Rotina Completa! +300 XP e +100 moedas!`;
             } else {
               updatedUser = {
                 ...updatedUser,
                 completedAllMissionsDays: nextCompletedAll,
               };
-              feedback += ' · 🏆 Rotina Completa! +300 XP automáticos e -200 HP Crítico no Boss!';
+              feedback += ` · 🏆 Rotina Completa! +300 XP automáticos!`;
             }
           } else if (!all39Done && masterWasDone) {
+            const masterHadXp = updatedUser.xpHistory.some(
+              (ev) => ev.sourceKey === masterSourceKey
+            );
             nextTasks = nextTasks.map((t) =>
               t.id === masterTask.id
                 ? { ...t, completedDates: t.completedDates.filter((d) => d !== date) }
@@ -1214,6 +1685,16 @@ export function useApiceStore() {
               },
               masterSourceKey
             );
+            if (masterHadXp) {
+              const prevMasterClsXp = Math.max(0, updatedUser.classXp?.[masterClass] ?? 0);
+              updatedUser = {
+                ...updatedUser,
+                classXp: {
+                  ...(updatedUser.classXp ?? {}),
+                  [masterClass]: Math.max(0, prevMasterClsXp - 300),
+                },
+              };
+            }
             if (updatedUser.weeklyBoss) {
               updatedUser = {
                 ...updatedUser,
@@ -1230,10 +1711,412 @@ export function useApiceStore() {
         return updatedUser;
       }, { entityType: 'task', entityId: `${taskId}:${date}`, action: 'upsert' });
 
+      if (classLevelUpsBuffer.length > 0) {
+        setClassLevelUpQueue((prev) => [...prev, ...classLevelUpsBuffer]);
+      }
+      if (triggeredHit) {
+        playBossAttackHit();
+        setBossHit(triggeredHit);
+      }
       if (triggeredMasterUnlock) {
         setRoutineMasterUnlockedAt(Date.now());
+        setCritFlashAt(Date.now());
       }
       if (feedback) notify(feedback);
+    },
+    [notify, updateActiveUser]
+  );
+
+  // Opening salvo when minions win speed check (Produtividade < Minion Speed)
+  const resolveOpeningEnemyTurn = useCallback(
+    (date: string = getTodayISO()) => {
+      let enemyHitsResult: {
+        targetId: RpgTargetId;
+        targetName: string;
+        damage: number;
+      }[] = [];
+
+      updateActiveUser((user) => {
+        const boss = user.weeklyBoss;
+        if (!boss || boss.status !== 'active' || !boss.waveOpeningPending) {
+          return user;
+        }
+        const attrs = computeAttributes(user);
+        const activeClassLevel = getClassLevelInfo(
+          user.classXp?.[user.profile.characterClass] ?? 0
+        ).level;
+        const maxPlayerHp = getPlayerMaxHp(activeClassLevel, attrs.Saúde);
+        let playerHp =
+          typeof user.rpgPlayerHp === 'number'
+            ? Math.min(maxPlayerHp, Math.max(0, user.rpgPlayerHp))
+            : maxPlayerHp;
+
+        if (playerHp <= 0) {
+          return {
+            ...user,
+            weeklyBoss: {
+              ...boss,
+              waveOpeningPending: false,
+              waveTurnPhase: 'player',
+            },
+          };
+        }
+
+        const defeatedCount = Math.max(0, boss.campaignDefeatedCount ?? 0);
+        const isFinalBossPhase = defeatedCount >= CAMPAIGN_TOTAL_ENEMIES;
+        const hits: { targetId: RpgTargetId; targetName: string; damage: number }[] = [];
+
+        if (isFinalBossPhase) {
+          const bossDmg = calculateEnemyAttackDamageOnPlayer(
+            getBossAttackDamageForLevel(activeClassLevel),
+            attrs.Disciplina
+          );
+          hits.push({
+            targetId: 'boss',
+            targetName: boss.bossName.toUpperCase(),
+            damage: bossDmg,
+          });
+          playerHp = Math.max(0, playerHp - bossDmg);
+        } else {
+          const wave = getVisibleQueueEnemies(boss, activeClassLevel);
+          wave.forEach((enemy, idx) => {
+            if (enemy.hp <= 0) return;
+            const slotId: RpgTargetId =
+              idx === 1 ? 'minion2' : idx === 2 ? 'minion3' : 'minion1';
+            const dmg = calculateEnemyAttackDamageOnPlayer(
+              enemy.attackDamage ?? getMinionDamageForLevel(activeClassLevel),
+              attrs.Disciplina
+            );
+            hits.push({
+              targetId: slotId,
+              targetName: enemy.name,
+              damage: dmg,
+            });
+            playerHp = Math.max(0, playerHp - dmg);
+          });
+        }
+
+        enemyHitsResult = hits;
+
+        return {
+          ...user,
+          rpgPlayerHp: playerHp,
+          weeklyBoss: {
+            ...boss,
+            waveOpeningPending: false,
+            waveTurnPhase: 'player',
+          },
+        };
+      }, { entityType: 'task', entityId: `opening-turn:${date}`, action: 'upsert' });
+
+      return enemyHitsResult;
+    },
+    [updateActiveUser]
+  );
+
+  // Execute turn-based RPG attack ONLY when the player presses ATACAR
+  const executeRpgAttack = useCallback(
+    (
+      taskId?: string,
+      target?: RpgTargetId,
+      date: string = getTodayISO()
+    ): boolean => {
+      let feedback = '';
+      const triggeredHitRef: { current: BossHitAnimationData | null } = {
+        current: null,
+      };
+      let didExecute = false;
+
+      updateActiveUser((user) => {
+        const attrs = computeAttributes(user);
+        const activeClass = user.profile.characterClass;
+        const activeClassLevel = getClassLevelInfo(
+          user.classXp?.[activeClass] ?? 0
+        ).level;
+        const maxPlayerHp = getPlayerMaxHp(activeClassLevel, attrs.Saúde);
+        const currentPlayerHp =
+          typeof user.rpgPlayerHp === 'number'
+            ? Math.min(maxPlayerHp, Math.max(0, user.rpgPlayerHp))
+            : maxPlayerHp;
+
+        if (currentPlayerHp <= 0) {
+          feedback = '💀 Você está com 0 HP! Compre/use um Revive na Loja.';
+          return user;
+        }
+
+        // Actions belong strictly to the class of the mission that generated them
+        const queue = user.rpgActionQueue ?? [];
+        const classQueue = queue.filter(
+          (q) => inferActionClass(q) === activeClass
+        );
+        if (classQueue.length === 0) {
+          feedback = `Sem ataques de ${activeClass} (0/5). Complete missões de ${activeClass} na Rotina!`;
+          return user;
+        }
+
+        const chosenIndex = taskId
+          ? Math.max(0, classQueue.findIndex((q) => q.taskId === taskId))
+          : 0;
+        const action = classQueue[chosenIndex] ?? classQueue[0];
+
+        const ensuredBoss =
+          user.weeklyBoss ??
+          createWeeklyBoss(
+            date,
+            0,
+            user.rpgBossStage ?? 0,
+            activeClassLevel,
+            attrs.Produtividade
+          );
+
+        if (ensuredBoss.status === 'defeated') {
+          feedback = '🏆 Boss derrotado!';
+          return user;
+        }
+
+        const defeatedCount = Math.max(
+          0,
+          Math.min(CAMPAIGN_TOTAL_ENEMIES, ensuredBoss.campaignDefeatedCount ?? 0)
+        );
+        const isFinalBossPhase = defeatedCount >= CAMPAIGN_TOTAL_ENEMIES;
+        const resolvedRequestedTarget: RpgTargetId = isFinalBossPhase
+          ? 'boss'
+          : target && target !== 'boss'
+          ? target
+          : 'minion1';
+        const activeTargetName = ensuredBoss.bossName.toUpperCase();
+        const skillName = getClassStandardAttackName(activeClass);
+
+        const breakdown = calculateRpgMissionDamage({
+          classLevel: activeClassLevel,
+          forcaValue: attrs.Força,
+          conhecimentoValue: attrs.Conhecimento,
+          atkPotionActive: Boolean(user.rpgAtkBuffActive),
+          attrName: action.category,
+          attrValue: attrs[action.category] ?? 0,
+          productivityValue: attrs.Produtividade ?? 0,
+          userClass: activeClass,
+          boss: ensuredBoss,
+          hasAllGuildClasses: hasCompleteGuildClasses(user),
+          missionTitle: action.title,
+        });
+
+        // Wrong class => 0 damage (Immune), does NOT spend action or alter HP
+        if (breakdown.immune) {
+          const immuneBreakdown: RpgAttackBreakdown = {
+            ...breakdown,
+            damage: 0,
+            immune: true,
+            isCrit: false,
+            classSkillName: skillName,
+            targetId: resolvedRequestedTarget,
+            targetName: activeTargetName,
+            enemyFirstHits: [],
+            enemyTurnHits: [],
+          };
+          triggeredHitRef.current = {
+            id: immuneBreakdown.id,
+            amount: 0,
+            isCrit: false,
+            isImmune: true,
+            classSkillName: skillName,
+            label: `IMUNE! Troque para ${ensuredBoss.mainClass}`,
+            timestamp: immuneBreakdown.timestamp,
+          };
+          return {
+            ...user,
+            lastBossEscapeMessage: null,
+            lastRpgAttack: immuneBreakdown,
+          };
+        }
+
+        // Determine turn speed: Produtividade > Minion Speed => Player first; else Enemies strike first
+        const starterForTurn =
+          ensuredBoss.waveOpeningPending ||
+          resolveWaveTurnStarter(attrs.Produtividade, activeClassLevel) === 'enemies'
+            ? 'enemies'
+            : 'player';
+        const playerFirst = starterForTurn === 'player';
+
+        const collectLivingEnemyHits = (waveState: WeeklyBossState): RpgEnemyTurnHit[] => {
+          const hits: RpgEnemyTurnHit[] = [];
+          if (waveState.status !== 'active') return hits;
+          if (isFinalBossPhase) {
+            const bossEvalNow = evaluateWeeklyBoss(waveState, date);
+            if (bossEvalNow.remainingHp > 0) {
+              const bossDmg = calculateEnemyAttackDamageOnPlayer(
+                getBossAttackDamageForLevel(activeClassLevel),
+                attrs.Disciplina
+              );
+              hits.push({
+                targetId: 'boss',
+                targetName: waveState.bossName.toUpperCase(),
+                damage: bossDmg,
+              });
+            }
+          } else {
+            const currentWave = getVisibleQueueEnemies(waveState, activeClassLevel);
+            currentWave.forEach((enemy, idx) => {
+              if (enemy.hp <= 0) return;
+              const slotId: RpgTargetId =
+                idx === 1 ? 'minion2' : idx === 2 ? 'minion3' : 'minion1';
+              const enemyDmg = calculateEnemyAttackDamageOnPlayer(
+                enemy.attackDamage ?? getMinionDamageForLevel(activeClassLevel),
+                attrs.Disciplina
+              );
+              hits.push({
+                targetId: slotId,
+                targetName: enemy.name,
+                damage: enemyDmg,
+              });
+            });
+          }
+          return hits;
+        };
+
+        let nextPlayerHp = currentPlayerHp;
+        let enemyFirstHits: RpgEnemyTurnHit[] = [];
+        let enemyTurnHits: RpgEnemyTurnHit[] = [];
+
+        if (!playerFirst) {
+          enemyFirstHits = collectLivingEnemyHits(ensuredBoss);
+          for (const h of enemyFirstHits) {
+            nextPlayerHp = Math.max(0, nextPlayerHp - h.damage);
+          }
+
+          // If enemies knocked player to 0 HP before their swing, stop without spending the attack
+          if (nextPlayerHp <= 0) {
+            const koBreakdown: RpgAttackBreakdown = {
+              ...breakdown,
+              damage: 0,
+              immune: false,
+              isCrit: false,
+              playerFirst: false,
+              classSkillName: skillName,
+              enemyFirstHits,
+              enemyTurnHits: [],
+              targetId: resolvedRequestedTarget,
+              targetName: activeTargetName,
+            };
+            triggeredHitRef.current = {
+              id: koBreakdown.id,
+              amount: 0,
+              isCrit: false,
+              isImmune: false,
+              classSkillName: skillName,
+              label: skillName,
+              timestamp: koBreakdown.timestamp,
+            };
+            feedback = '💀 Seu HP chegou a 0! Use ou compre um Revive na Loja.';
+            return {
+              ...user,
+              rpgPlayerHp: 0,
+              lastBossEscapeMessage: null,
+              lastRpgAttack: koBreakdown,
+              weeklyBoss: {
+                ...ensuredBoss,
+                waveOpeningPending: false,
+                waveTurnPhase: 'player',
+              },
+            };
+          }
+        }
+
+        // Remove only the consumed action (keep other classes' actions untouched!)
+        const nextQueue = queue.filter((q) => q !== action);
+        const actionDate = action.date || date;
+        const prevUsedForDate = user.usedAttackMissionIdsByDate?.[actionDate] ?? [];
+        const nextUsedMap = {
+          ...(user.usedAttackMissionIdsByDate ?? {}),
+          [actionDate]: Array.from(new Set([...prevUsedForDate, action.taskId])),
+        };
+
+        const campaignRes = applyCampaignAttackDamage(
+          {
+            ...ensuredBoss,
+            waveOpeningPending: false,
+          },
+          breakdown.damage,
+          `atk:${action.taskId}:${actionDate}:${Date.now()}`,
+          date,
+          action.title,
+          resolvedRequestedTarget,
+          activeClassLevel,
+          attrs.Produtividade
+        );
+
+        if (playerFirst && campaignRes.updatedBoss.status === 'active' && !campaignRes.waveCleared) {
+          enemyTurnHits = collectLivingEnemyHits(campaignRes.updatedBoss);
+          for (const h of enemyTurnHits) {
+            nextPlayerHp = Math.max(0, nextPlayerHp - h.damage);
+          }
+        }
+
+        // Alma dos Minions: +2% HP per minion defeated in the wave (+6% on clearing all 3 minions)
+        let almaHealAmount = 0;
+        if (campaignRes.waveCleared && nextPlayerHp > 0 && campaignRes.clearedWaveMinionsCount > 0) {
+          const healPct = campaignRes.clearedWaveMinionsCount * 0.02;
+          almaHealAmount = Math.max(1, Math.round(maxPlayerHp * healPct));
+          nextPlayerHp = Math.min(maxPlayerHp, nextPlayerHp + almaHealAmount);
+        }
+
+        const fullBreakdown: RpgAttackBreakdown = {
+          ...breakdown,
+          targetId: campaignRes.hitTargetId,
+          targetName: campaignRes.hitTargetName,
+          playerFirst,
+          classSkillName: skillName,
+          almaHealAmount,
+          enemyFirstHits,
+          enemyTurnHits,
+        };
+
+        // Finanças increases gold earned per kill
+        const coinsPerKill = 5 + Math.floor(attrs.Finanças / 5);
+        const coinBonus = campaignRes.killedNames.length * coinsPerKill;
+
+        const nextUser: ApiceUserData = {
+          ...user,
+          coins: (user.coins ?? 0) + coinBonus,
+          rpgPlayerHp: nextPlayerHp,
+          rpgAtkBuffActive: false,
+          rpgActionQueue: nextQueue,
+          guildClasses: getGuildClassesForUser(user),
+          usedAttackMissionIdsByDate: nextUsedMap,
+          lastBossEscapeMessage: null,
+          lastRpgAttack: fullBreakdown,
+        };
+
+        if (nextPlayerHp <= 0) {
+          feedback = '💀 Seu HP chegou a 0! Compre/use um Revive na Loja.';
+        }
+
+        didExecute = true;
+        triggeredHitRef.current = {
+          id: fullBreakdown.id,
+          amount: fullBreakdown.damage,
+          isCrit: Boolean(fullBreakdown.isCrit),
+          isImmune: false,
+          classSkillName: skillName,
+          label: skillName,
+          timestamp: fullBreakdown.timestamp,
+        };
+
+        return {
+          ...nextUser,
+          weeklyBoss: campaignRes.updatedBoss,
+        };
+      }, { entityType: 'task', entityId: `atk:${taskId || 'queue'}:${date}`, action: 'upsert' });
+
+      const hit = triggeredHitRef.current;
+      if (hit) {
+        if (!hit.isImmune && hit.amount > 0) {
+          playBossAttackHit();
+        }
+        setBossHit(hit);
+      }
+      if (feedback) notify(feedback);
+      return didExecute;
     },
     [notify, updateActiveUser]
   );
@@ -1784,18 +2667,27 @@ export function useApiceStore() {
           xpEarned,
           workout.date
         );
-        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(workout.date);
+        const ensuredBoss =
+          granted.weeklyBoss ??
+          createWeeklyBoss(workout.date, 0, granted.rpgBossStage ?? 0);
+        const canHitBoss =
+          ensuredBoss.mainClass === 'Todas' ||
+          granted.profile.characterClass === ensuredBoss.mainClass;
+        const nextBoss = canHitBoss
+          ? applyCampaignAttackDamage(
+              ensuredBoss,
+              BOSS_DAMAGE.WORKOUT_OR_RECORD,
+              `workout:${id}`,
+              workout.date,
+              `Treino: ${workout.type}`
+            ).updatedBoss
+          : ensuredBoss;
         return {
           ...granted,
-          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
-            sourceKey: `workout:${id}`,
-            date: workout.date,
-            amount: BOSS_DAMAGE.WORKOUT_OR_RECORD,
-            label: `Treino: ${workout.type}`,
-          }),
+          weeklyBoss: nextBoss,
         };
       }, { entityType: 'workout', entityId: id, action: 'upsert' });
-      notify(`+${xpEarned} XP · Treino de ${workout.type} registrado! (-80 HP no Boss)`);
+      notify(`+${xpEarned} XP · Treino de ${workout.type} registrado!`);
     },
     [notify, updateActiveUser]
   );
@@ -1932,24 +2824,33 @@ export function useApiceStore() {
           input.date
         );
 
-        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(input.date);
+        const ensuredBoss =
+          granted.weeklyBoss ??
+          createWeeklyBoss(input.date, 0, granted.rpgBossStage ?? 0);
+        const canHitBoss =
+          ensuredBoss.mainClass === 'Todas' ||
+          granted.profile.characterClass === ensuredBoss.mainClass;
+        const nextBoss = canHitBoss
+          ? applyCampaignAttackDamage(
+              ensuredBoss,
+              BOSS_DAMAGE.WORKOUT_OR_RECORD,
+              `workout:${workoutId}`,
+              input.date,
+              `Treino: ${cleanActivity}`
+            ).updatedBoss
+          : ensuredBoss;
         return {
           ...granted,
-          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
-            sourceKey: `workout:${workoutId}`,
-            date: input.date,
-            amount: BOSS_DAMAGE.WORKOUT_OR_RECORD,
-            label: `Treino: ${cleanActivity}`,
-          }),
+          weeklyBoss: nextBoss,
         };
       }, { entityType: 'workout', entityId: workoutId, action: 'upsert' });
 
       if (recordUpdated) {
-        notify(`🏆 NOVO RECORDE DE ${cleanActivity.toUpperCase()}: ${formattedVal}! (-80 HP Boss)`);
+        notify(`🏆 NOVO RECORDE DE ${cleanActivity.toUpperCase()}: ${formattedVal}!`);
       } else if (recordNotBeaten) {
-        notify('Treino registrado! Não bateu recorde, mas contou para Streak e Boss (-80 HP).');
+        notify('Treino registrado! Contou para o seu Streak e evolução.');
       } else {
-        notify(`✅ Treino registrado! +${xpEarned} XP · Streak + Boss -80 HP`);
+        notify(`✅ Treino registrado! +${xpEarned} XP · Streak mantido`);
       }
 
       return {
@@ -2119,19 +3020,28 @@ export function useApiceStore() {
           xp,
           today
         );
-        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(today);
+        const ensuredBoss =
+          granted.weeklyBoss ??
+          createWeeklyBoss(today, 0, granted.rpgBossStage ?? 0);
+        const canHitBoss =
+          ensuredBoss.mainClass === 'Todas' ||
+          granted.profile.characterClass === ensuredBoss.mainClass;
+        const nextBoss = canHitBoss
+          ? applyCampaignAttackDamage(
+              ensuredBoss,
+              bossDmg,
+              `workout:${wkId}`,
+              today,
+              `Treino Rápido: ${input.category}`
+            ).updatedBoss
+          : ensuredBoss;
         return {
           ...granted,
-          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
-            sourceKey: `workout:${wkId}`,
-            date: today,
-            amount: bossDmg,
-            label: `Treino Rápido: ${input.category}`,
-          }),
+          weeklyBoss: nextBoss,
         };
       }, { entityType: 'workout', entityId: wkId, action: 'upsert' });
 
-      notify(`⚡ Treino Rápido registrado! +${xp} XP, +${coins} moedas, Boss -${bossDmg} HP`);
+      notify(`⚡ Treino Rápido registrado! +${xp} XP, +${coins} moedas`);
     },
     [updateActiveUser, notify]
   );
@@ -2263,15 +3173,24 @@ export function useApiceStore() {
           today
         );
 
-        const ensuredBoss = granted.weeklyBoss ?? createWeeklyBoss(today);
+        const ensuredBoss =
+          granted.weeklyBoss ??
+          createWeeklyBoss(today, 0, granted.rpgBossStage ?? 0);
+        const canHitBoss =
+          ensuredBoss.mainClass === 'Todas' ||
+          granted.profile.characterClass === ensuredBoss.mainClass;
+        const nextBoss = canHitBoss
+          ? applyCampaignAttackDamage(
+              ensuredBoss,
+              bossDmg,
+              `workout:${wkId}`,
+              today,
+              `Treino Detalhado: ${cleanActivity}`
+            ).updatedBoss
+          : ensuredBoss;
         return {
           ...granted,
-          weeklyBoss: applyBossDamageEvent(ensuredBoss, {
-            sourceKey: `workout:${wkId}`,
-            date: today,
-            amount: bossDmg,
-            label: `Treino Detalhado: ${cleanActivity}`,
-          }),
+          weeklyBoss: nextBoss,
         };
       }, { entityType: 'workout', entityId: wkId, action: 'upsert' });
 
@@ -2323,6 +3242,12 @@ export function useApiceStore() {
     setStore((prev) => {
       const current = prev.users[prev.activeUserId];
       if (!current || !current.pendingBossOutcome) return prev;
+      const wasVictory = current.pendingBossOutcome.type === 'victory';
+      const attrs = computeAttributes(current);
+      const clsLvl = getClassLevelInfo(
+        current.classXp?.[current.profile.characterClass] ?? 0
+      ).level;
+      const maxPlayerHp = getPlayerMaxHp(clsLvl, attrs.Saúde);
       return {
         ...prev,
         users: {
@@ -2330,6 +3255,8 @@ export function useApiceStore() {
           [prev.activeUserId]: {
             ...current,
             pendingBossOutcome: null,
+            // Next campaign begins automatically on Monday 00:00 (not mid-week)
+            rpgPlayerHp: wasVictory ? maxPlayerHp : current.rpgPlayerHp,
           },
         },
       };
@@ -2380,23 +3307,18 @@ export function useApiceStore() {
       const nextClass = patch.characterClass
         ? normalizeCharacterClass(patch.characterClass)
         : undefined;
-      if (nextClass) {
-        try {
-          localStorage.setItem(CLASS_STORAGE_KEY, nextClass);
-        } catch {
-          // Safe fallback
-        }
-      }
+      let didSwitchClass = false;
 
       updateActiveUser((user) => {
         const currentClass = user.profile.characterClass;
-        const classChanged = Boolean(nextClass) && nextClass !== currentClass;
+        const wantsClassChange = Boolean(nextClass) && nextClass !== currentClass;
+        didSwitchClass = wantsClassChange;
 
         // Snapshot current class progress BEFORE switching tasks
         const snapshotProgress = buildUpdatedClassProgress(user, currentClass);
 
         const nextTasks =
-          classChanged && nextClass
+          wantsClassChange && nextClass
             ? replaceClassPresetTasks(
                 user.tasks,
                 nextClass,
@@ -2404,11 +3326,18 @@ export function useApiceStore() {
               )
             : user.tasks;
 
-        const targetClass = nextClass ?? currentClass;
+        const targetClass = wantsClassChange && nextClass ? nextClass : currentClass;
+        const nextGuildClasses = wantsClassChange
+          ? Array.from(
+              new Set([...(user.guildClasses ?? []), currentClass, targetClass])
+            )
+          : getGuildClassesForUser(user);
+
         const nextUser: ApiceUserData = {
           ...user,
           tasks: nextTasks,
           classProgress: snapshotProgress,
+          guildClasses: nextGuildClasses,
           profile: {
             ...user.profile,
             ...patch,
@@ -2422,9 +3351,14 @@ export function useApiceStore() {
         };
       }, { entityType: 'profile', entityId: 'profile', action: 'upsert' });
 
-      if (nextClass) {
-        notify(`Classe ${nextClass} ativada! Suas 40 missões e 40 conquistas foram carregadas sem perder o histórico.`);
-      } else {
+      if (didSwitchClass && nextClass) {
+        try {
+          localStorage.setItem(CLASS_STORAGE_KEY, nextClass);
+        } catch {
+          // Safe fallback
+        }
+        notify(`Classe ${nextClass} ativada! Troca livre sem perder atributos.`);
+      } else if (!nextClass) {
         notify('Perfil atualizado.');
       }
     },
@@ -2535,6 +3469,24 @@ export function useApiceStore() {
         }
 
         success = true;
+
+        if (item.category === 'potion') {
+          const prevInv = user.rpgInventory ?? {
+            hpPotions: 0,
+            atkPotions: 0,
+            revives: 0,
+          };
+          const nextInv = { ...prevInv };
+          if (item.id === 'potion-hp') nextInv.hpPotions += 1;
+          if (item.id === 'potion-atk') nextInv.atkPotions += 1;
+          if (item.id === 'potion-revive') nextInv.revives += 1;
+          return {
+            ...user,
+            coins: currentCoins - item.price,
+            rpgInventory: nextInv,
+          };
+        }
+
         const nextUnlocked = [...(user.unlockedCosmetics ?? [])];
         const nextEquipped = { ...(user.equippedCosmetics ?? {}) };
 
@@ -2559,6 +3511,87 @@ export function useApiceStore() {
         notify(`🎉 Comprou ${item.name}! 🪙`);
       }
       return success;
+    },
+    [notify, updateActiveUser]
+  );
+
+  const useRpgPotion = useCallback(
+    (potionId: 'potion-hp' | 'potion-atk' | 'potion-revive') => {
+      let msg = '';
+      updateActiveUser((user) => {
+        const inv = user.rpgInventory ?? {
+          hpPotions: 0,
+          atkPotions: 0,
+          revives: 0,
+        };
+        const attrs = computeAttributes(user);
+        const clsLvl = getClassLevelInfo(
+          user.classXp?.[user.profile.characterClass] ?? 0
+        ).level;
+        const maxHp = getPlayerMaxHp(clsLvl, attrs.Saúde);
+        const curHp =
+          typeof user.rpgPlayerHp === 'number'
+            ? Math.min(maxHp, Math.max(0, user.rpgPlayerHp))
+            : maxHp;
+
+        if (potionId === 'potion-hp') {
+          if (inv.hpPotions <= 0) {
+            msg = 'Você não tem Poção de Vida.';
+            return user;
+          }
+          if (curHp <= 0) {
+            msg = 'HP zerado! Use um Revive primeiro.';
+            return user;
+          }
+          if (curHp >= maxHp) {
+            msg = 'Seu HP já está cheio!';
+            return user;
+          }
+          const heal = Math.max(50, Math.round(maxHp * 0.5));
+          const nextHp = Math.min(maxHp, curHp + heal);
+          msg = `🧪 Poção de Vida usada! +${nextHp - curHp} HP (${nextHp}/${maxHp})`;
+          return {
+            ...user,
+            rpgPlayerHp: nextHp,
+            rpgInventory: { ...inv, hpPotions: inv.hpPotions - 1 },
+          };
+        }
+
+        if (potionId === 'potion-atk') {
+          if (inv.atkPotions <= 0) {
+            msg = 'Você não tem Poção de Ataque.';
+            return user;
+          }
+          if (user.rpgAtkBuffActive) {
+            msg = 'Buff de Ataque (2x) já está ativo para o próximo golpe!';
+            return user;
+          }
+          msg = '⚔️ Poção de Ataque ativada! Próximo golpe causará 2x de dano!';
+          return {
+            ...user,
+            rpgAtkBuffActive: true,
+            rpgInventory: { ...inv, atkPotions: inv.atkPotions - 1 },
+          };
+        }
+
+        // potion-revive
+        if (inv.revives <= 0) {
+          msg = 'Você não tem Revive.';
+          return user;
+        }
+        if (curHp > 0) {
+          msg = 'Seu herói ainda está vivo! Use Poção de Vida para curar.';
+          return user;
+        }
+        msg = `💖 Revive usado! HP restaurado para ${maxHp}/${maxHp}!`;
+        return {
+          ...user,
+          rpgPlayerHp: maxHp,
+          rpgInventory: { ...inv, revives: inv.revives - 1 },
+        };
+      }, { entityType: 'profile', entityId: `potion:${potionId}`, action: 'upsert' });
+
+      if (msg) notify(msg);
     },
     [notify, updateActiveUser]
   );
@@ -3005,6 +4038,10 @@ export function useApiceStore() {
     setLevelUpQueue((prev) => prev.slice(1));
   }, []);
 
+  const dismissClassLevelUpCelebration = useCallback(() => {
+    setClassLevelUpQueue((prev) => prev.slice(1));
+  }, []);
+
   const equipTitle = useCallback(
     (titleId: string) => {
       const def = TITLE_CATALOG.find((t) => t.id === titleId);
@@ -3055,6 +4092,26 @@ export function useApiceStore() {
           [prev.activeUserId]: {
             ...current,
             pendingBossCounterattack: null,
+          },
+        },
+      };
+    });
+  }, []);
+
+  const dismissLastRpgAttack = useCallback(() => {
+    setStore((prev) => {
+      const current = prev.users[prev.activeUserId];
+      if (!current || (!current.lastRpgAttack && !current.lastBossEscapeMessage)) {
+        return prev;
+      }
+      return {
+        ...prev,
+        users: {
+          ...prev.users,
+          [prev.activeUserId]: {
+            ...current,
+            lastRpgAttack: null,
+            lastBossEscapeMessage: null,
           },
         },
       };
@@ -3127,8 +4184,11 @@ export function useApiceStore() {
     dismissUnlockCelebration,
     levelUpCelebration: levelUpQueue[0] ?? null,
     dismissLevelUpCelebration,
+    classLevelUpCelebration: classLevelUpQueue[0] ?? null,
+    dismissClassLevelUpCelebration,
     routineMasterUnlockedAt,
     buyShopItem,
+    useRpgPotion,
     equipCosmetic,
     equipTitle,
     dismissTitleUnlockPopup,
@@ -3171,6 +4231,9 @@ export function useApiceStore() {
     updatePersonalRecord,
     deletePersonalRecord,
     dismissBossOutcome,
+    dismissLastRpgAttack,
+    executeRpgAttack,
+    resolveOpeningEnemyTurn,
     toggleJoinChallenge,
     addCustomChallenge,
     createAccount,

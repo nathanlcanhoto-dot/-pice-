@@ -1,7 +1,7 @@
 export interface ShopItem {
   id: string;
   name: string;
-  category: 'frame' | 'title' | 'badge' | 'theme' | 'crown';
+  category: 'frame' | 'title' | 'badge' | 'theme' | 'crown' | 'potion';
   price: number;
   description: string;
   icon: string;
@@ -9,6 +9,33 @@ export interface ShopItem {
 }
 
 export const SHOP_ITEMS: ShopItem[] = [
+  {
+    id: 'potion-hp',
+    name: 'Poção de Vida',
+    category: 'potion',
+    price: 25,
+    description: 'Recupera 50% do seu HP máximo na batalha RPG.',
+    icon: '🧪',
+    value: 'potion-hp',
+  },
+  {
+    id: 'potion-atk',
+    name: 'Poção de Ataque',
+    category: 'potion',
+    price: 35,
+    description: 'Dobra (+100%) o dano do seu próximo ataque na batalha.',
+    icon: '⚔️',
+    value: 'potion-atk',
+  },
+  {
+    id: 'potion-revive',
+    name: 'Revive',
+    category: 'potion',
+    price: 60,
+    description: 'Ressuscita seu personagem com 100% do HP caso caia para 0 HP.',
+    icon: '💖',
+    value: 'potion-revive',
+  },
   {
     id: 'frame-neon-azul',
     name: 'Moldura Neon Azul',

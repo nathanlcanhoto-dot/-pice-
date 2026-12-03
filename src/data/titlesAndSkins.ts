@@ -50,7 +50,11 @@ export function buildTitleEvalContext(user: ApiceUserData): TitleEvalContext {
 
   const workoutCurrentStreak = computeStreak(workoutDateLog, today);
   const workoutMaxStreak = computeMaxStreak(workoutDateLog);
-  const consistencyCurrentStreak = computeStreak(user.consistencyLog, today);
+  const consistencyCurrentStreak = computeStreak(
+    user.consistencyLog,
+    today,
+    user.streakResetDate
+  );
   const consistencyMaxStreak = computeMaxStreak(user.consistencyLog);
 
   const defeatedBosses = new Set<BossId>(user.defeatedBossIds ?? []);

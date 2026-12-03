@@ -463,6 +463,22 @@ export function createBlankUser(
     claimedStreakRewards: [],
     completedAllMissionsDays: [],
     achievementProgress: {},
+    classXp: {
+      Atleta: 0,
+      Empreendedor: 0,
+      Estudioso: 0,
+      Disciplinado: 0,
+    },
+    rpgPlayerHp: 290,
+    rpgBossStage: 0,
+    rpgActionQueue: [],
+    usedAttackMissionIdsByDate: {},
+    rpgInventory: {
+      hpPotions: 0,
+      atkPotions: 0,
+      revives: 0,
+    },
+    rpgAtkBuffActive: false,
     diet: createDefaultDietData(),
     classProgress: {
       Atleta: { missionsCompleted: 0, unlockedAchievementIds: [], missionCompletedDates: {} },

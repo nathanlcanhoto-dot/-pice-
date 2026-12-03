@@ -163,3 +163,48 @@
     animation: none;
   }
 }
+
+/* RPG Maker VX Ace Retro Pixel UI Utilities */
+.font-pixel {
+  font-family: 'Press Start 2P', 'VT323', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.font-pixel-vt {
+  font-family: 'VT323', 'Press Start 2P', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.pixel-outline {
+  text-shadow:
+    -1px -1px 0 #000000,
+     1px -1px 0 #000000,
+    -1px  1px 0 #000000,
+     1px  1px 0 #000000,
+     0px  2px 0 #000000;
+}
+
+.pixel-outline-thick {
+  text-shadow:
+    -2px -2px 0 #000000,
+     2px -2px 0 #000000,
+    -2px  2px 0 #000000,
+     2px  2px 0 #000000,
+     0px -2px 0 #000000,
+     0px  2px 0 #000000,
+    -2px  0px 0 #000000,
+     2px  0px 0 #000000;
+}
+
+.rpg-maker-window {
+  background: linear-gradient(180deg, rgba(16, 40, 102, 0.92) 0%, rgba(7, 17, 54, 0.96) 100%);
+  border: 2px solid #ffffff;
+  box-shadow:
+    0 0 0 2px #091330,
+    inset 0 0 0 2px #264d9e,
+    inset 0 0 0 3px rgba(255, 255, 255, 0.9);
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+

@@ -21,6 +21,7 @@ interface ShopModalProps {
     kind: 'frame' | 'title' | 'badge' | 'theme' | 'crown',
     value?: string
   ) => void;
+  onUsePotion?: (potionId: 'potion-hp' | 'potion-atk' | 'potion-revive') => void;
 }
 
 export const ShopModal: React.FC<ShopModalProps> = ({
@@ -29,8 +30,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   user,
   onBuyItem,
   onEquipCosmetic,
+  onUsePotion,
 }) => {
-  const [selectedFilter, setSelectedFilter] = useState<'all' | 'cosmetics' | 'specials'>('all');
+  const [selectedFilter, setSelectedFilter] = useState<'all' | 'potions' | 'cosmetics' | 'specials'>('all');
 
   if (!isOpen) return null;
 
@@ -70,6 +72,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   ];
 
   const filteredItems = allDisplayItems.filter((item) => {
+    if (selectedFilter === 'potions') {
+      return item.category === 'potion';
+    }
     if (selectedFilter === 'cosmetics') {
       return item.category === 'frame' || item.category === 'title' || item.category === 'badge';
     }
@@ -139,6 +144,17 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSelectedFilter('potions')}
+            className={`px-3 py-1.5 rounded-xl font-medium transition-colors whitespace-nowrap ${
+              selectedFilter === 'potions'
+                ? 'bg-[#438DFF] text-[#EAF1FF]'
+                : 'text-[#8CA8D4] hover:bg-[#12315B]/50 hover:text-[#EAF1FF]'
+            }`}
+          >
+            🧪 Poções RPG
+          </button>
+          <button
+            type="button"
             onClick={() => setSelectedFilter('cosmetics')}
             className={`px-3 py-1.5 rounded-xl font-medium transition-colors whitespace-nowrap ${
               selectedFilter === 'cosmetics'
@@ -164,12 +180,24 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         {/* Items List */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
           {filteredItems.map((item) => {
+            const isPotion = item.category === 'potion';
+            const inv = user.rpgInventory ?? { hpPotions: 0, atkPotions: 0, revives: 0 };
+            const potionQty =
+              item.id === 'potion-hp'
+                ? inv.hpPotions
+                : item.id === 'potion-atk'
+                ? inv.atkPotions
+                : item.id === 'potion-revive'
+                ? inv.revives
+                : 0;
+
             const isOwned =
-              Boolean(item.isMilestoneUnlock) ||
-              unlocked.includes(item.id) ||
-              (item.category === 'crown' && levelInfo.level >= 200) ||
-              (item.category === 'theme' && levelInfo.level >= 150) ||
-              (item.id === 'title-lenda' && levelInfo.level >= 250);
+              !isPotion &&
+              (Boolean(item.isMilestoneUnlock) ||
+                unlocked.includes(item.id) ||
+                (item.category === 'crown' && levelInfo.level >= 200) ||
+                (item.category === 'theme' && levelInfo.level >= 150) ||
+                (item.id === 'title-lenda' && levelInfo.level >= 250));
             const canAfford = coins >= item.price;
 
             // Check if cosmetic is equipped
@@ -194,6 +222,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       <h3 className="text-sm font-bold text-[#EAF1FF]">
                         {item.name}
                       </h3>
+                      {isPotion && (
+                        <span className="text-[11px] font-mono-num font-bold px-2 py-0.5 rounded-full bg-[#12315B] border border-[#1D3E73] text-[#82B6FF]">
+                          Você tem: {potionQty}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-[#8CA8D4] mt-1 leading-relaxed">
                       {item.description}
@@ -215,7 +248,33 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   </div>
 
                   {/* Actions */}
-                  {isOwned ? (
+                  {isPotion ? (
+                    <div className="flex items-center gap-2">
+                      {potionQty > 0 && onUsePotion && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUsePotion(item.id as 'potion-hp' | 'potion-atk' | 'potion-revive')
+                          }
+                          className="min-h-[38px] px-3 rounded-xl text-xs font-bold bg-emerald-600/30 border border-emerald-400/50 text-emerald-300 hover:bg-emerald-600/45 transition-all whitespace-nowrap"
+                        >
+                          Usar
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onBuyItem(item)}
+                        disabled={!canAfford}
+                        className={`min-h-[38px] px-4 rounded-xl text-xs font-bold transition-all whitespace-nowrap shadow-sm ${
+                          canAfford
+                            ? 'bg-gradient-to-r from-[#438DFF] to-[#2563EB] text-[#EAF1FF] hover:brightness-110'
+                            : 'bg-[#12315B]/50 text-[#6E8AB5] cursor-not-allowed border border-[#1D3E73]'
+                        }`}
+                      >
+                        Comprar
+                      </button>
+                    </div>
+                  ) : isOwned ? (
                     <button
                       type="button"
                       onClick={() => {

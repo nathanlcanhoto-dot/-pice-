@@ -1,16 +1,30 @@
 import {
+  ApiceUserData,
+  AttributeKey,
   BossCounterattackEvent,
   BossId,
   BossOutcomeModalData,
+  CharacterClass,
+  RpgAttackBreakdown,
+  RpgCampaignEnemyDef,
+  RpgCampaignEnemyView,
+  RpgTargetId,
   WeeklyBossDamageEvent,
   WeeklyBossState,
 } from '../types/apice';
 
 export interface BossTemplate {
   id: BossId;
+  weekNumber: number;
   name: string;
   emoji: string;
   baseHp: number;
+  mainClass: CharacterClass | 'Todas';
+  mainAttribute: AttributeKey | 'Todos';
+  bossAttackDamage: number;
+  coinsReward: number;
+  xpReward: number;
+  isFinalChaos?: boolean;
   isMonthlyChef?: boolean;
   victoryTitleName: string;
 }
@@ -18,32 +32,70 @@ export interface BossTemplate {
 export const BOSS_ROSTER: BossTemplate[] = [
   {
     id: 'preguica',
-    name: 'Preguiça',
+    weekNumber: 1,
+    name: 'PREGUIÇA',
     emoji: '👹',
-    baseHp: 3000,
+    baseHp: 800,
+    mainClass: 'Atleta',
+    mainAttribute: 'Força',
+    bossAttackDamage: 40,
+    coinsReward: 150,
+    xpReward: 500,
     victoryTitleName: 'Caçador de Preguiça',
   },
   {
+    id: 'distracao',
+    weekNumber: 2,
+    name: 'DISTRAÇÃO',
+    emoji: '😈',
+    baseHp: 1000,
+    mainClass: 'Estudioso',
+    mainAttribute: 'Conhecimento',
+    bossAttackDamage: 55,
+    coinsReward: 200,
+    xpReward: 600,
+    victoryTitleName: 'Lenda do Mês',
+  },
+  {
     id: 'procrastinacao',
-    name: 'Procrastinação',
+    weekNumber: 3,
+    name: 'PROCRASTINAÇÃO',
     emoji: '🐉',
-    baseHp: 3100,
+    baseHp: 1200,
+    mainClass: 'Disciplinado',
+    mainAttribute: 'Disciplina',
+    bossAttackDamage: 70,
+    coinsReward: 250,
+    xpReward: 700,
     victoryTitleName: 'Matador de Procrastinação',
   },
   {
-    id: 'ansiedade',
-    name: 'Ansiedade',
-    emoji: '👻',
-    baseHp: 3200,
-    victoryTitleName: 'Exorcista de Ansiedade',
+    id: 'caos_financeiro',
+    weekNumber: 4,
+    name: 'CAOS FINANCEIRO',
+    emoji: '💸',
+    baseHp: 1500,
+    mainClass: 'Empreendedor',
+    mainAttribute: 'Finanças',
+    bossAttackDamage: 90,
+    coinsReward: 350,
+    xpReward: 850,
+    victoryTitleName: 'Dominador do Caos',
   },
   {
-    id: 'distracao',
-    name: 'Distração',
-    emoji: '😈',
-    baseHp: 3500,
+    id: 'caos_final',
+    weekNumber: 7,
+    name: 'CAOS FINAL',
+    emoji: '👾',
+    baseHp: 5000,
+    mainClass: 'Todas',
+    mainAttribute: 'Todos',
+    bossAttackDamage: 140,
+    coinsReward: 1000,
+    xpReward: 1500,
+    isFinalChaos: true,
     isMonthlyChef: true,
-    victoryTitleName: 'Lenda do Mês',
+    victoryTitleName: 'Caçador Supremo',
   },
 ];
 
@@ -64,9 +116,320 @@ export const BOSS_VICTORY_REWARDS = {
 } as const;
 
 export const BOSS_DEFEAT_PENALTY = {
-  XP_LOSS: 100,
-  NEXT_HP_BONUS: 100,
+  HP_LOSS: 100,
+  COINS_LOSS: 200,
+  XP_LOSS: 0,
+  NEXT_HP_BONUS: 0,
 } as const;
+
+export const CAMPAIGN_TYPE_HPS = [
+  65, 75, 85, 75, 85, 95, 85, 95, 105, 110,
+] as const;
+
+export const CAMPAIGN_ENEMIES_PER_TYPE = 5;
+export const CAMPAIGN_TOTAL_ENEMIES = 50;
+
+export function clampRpgLevel(level: number): number {
+  if (!Number.isFinite(level)) return 1;
+  return Math.max(1, Math.min(99, Math.floor(level)));
+}
+
+/**
+ * Dano base do player por nível (lvl 1..99):
+ * Lvl 1 = 25 | Lvl 20 = 82 | Lvl 50 = 172 | Lvl 99 = 319
+ */
+export function getPlayerBaseDamageForLevel(level: number): number {
+  const L = clampRpgLevel(level);
+  return 25 + (L - 1) * 3;
+}
+
+/**
+ * Dano base do minion (~2.5x menor que o dano do player):
+ * Lvl 1 = 10 | Lvl 20 = 33 | Lvl 50 = 69 | Lvl 99 = 128
+ */
+export function getMinionDamageForLevel(level: number): number {
+  return Math.max(2, Math.round(getPlayerBaseDamageForLevel(level) / 2.5));
+}
+
+/**
+ * HP Máximo do Player:
+ * - Base = 29x o dano do minion (garante que o minion precise de 28 a 30 hits para matar o player)
+ * - Saúde = a cada 10 pontos de Saúde = +10 de HP máximo
+ */
+export function getPlayerMaxHp(level: number, saudeAttr: number): number {
+  const minionDmg = getMinionDamageForLevel(level);
+  const baseHp = minionDmg * 29;
+  const saudeBonus = Math.floor(Math.max(0, saudeAttr) / 10) * 10;
+  return baseHp + saudeBonus;
+}
+
+/**
+ * HP do minion normal travado para morrer em 2 a 4 hits (2.6x, 3.0x, 3.4x do dano base do player).
+ */
+export function getMinionMaxHpForLevel(level: number, slotOffset = 0): number {
+  const baseDmg = getPlayerBaseDamageForLevel(level);
+  const mults = [2.6, 3.0, 3.4];
+  const mult = mults[((slotOffset % 3) + 3) % 3];
+  return Math.max(20, Math.round(baseDmg * mult));
+}
+
+/**
+ * HP do Boss travado para morrer em 5 a 6 hits (5.5x do dano base do player).
+ */
+export function getBossMaxHpForLevel(level: number): number {
+  return Math.max(50, Math.round(getPlayerBaseDamageForLevel(level) * 5.5));
+}
+
+export function getBossAttackDamageForLevel(level: number): number {
+  return Math.max(4, Math.round(getMinionDamageForLevel(level) * 1.4));
+}
+
+/**
+ * Velocidade dos minions por nível (comparada com Produtividade do player).
+ * Lvl 1 = 2 | Lvl 20 = 12 | Lvl 50 = 28 | Lvl 99 = 55
+ */
+export function getMinionSpeedForLevel(level: number): number {
+  const L = clampRpgLevel(level);
+  return 2 + Math.floor((L - 1) * 0.55);
+}
+
+/**
+ * Decide quem começa a batalha pela Produtividade (velocidade):
+ * - Produtividade > velocidade do minion => Player começa
+ * - Produtividade < velocidade do minion => Minions começam
+ */
+export function resolveWaveTurnStarter(
+  produtividade: number,
+  enemyLevel: number
+): 'player' | 'enemies' {
+  const safeProd = Math.max(0, Math.floor(produtividade));
+  const minionSpeed = getMinionSpeedForLevel(enemyLevel);
+  if (safeProd > minionSpeed) return 'player';
+  if (safeProd < minionSpeed) return 'enemies';
+  return Math.random() < 0.5 ? 'player' : 'enemies';
+}
+
+/**
+ * Defesa (Disciplina): a cada 10 pontos = -1 de dano tomado (mínimo 1 de dano).
+ */
+export function calculateEnemyAttackDamageOnPlayer(
+  rawEnemyDamage: number,
+  disciplinaAttr: number
+): number {
+  const reduction = Math.floor(Math.max(0, disciplinaAttr) / 10);
+  return Math.max(1, Math.round(rawEnemyDamage) - reduction);
+}
+
+export function getClassStandardAttackName(characterClass: CharacterClass): string {
+  switch (characterClass) {
+    case 'Atleta':
+      return 'Soco Relâmpago';
+    case 'Empreendedor':
+      return 'Chuva de Moedas';
+    case 'Estudioso':
+      return 'Tacada de Livro';
+    case 'Disciplinado':
+    default:
+      return 'Soco Certo';
+  }
+}
+
+export function getClassStandardAttackName(characterClass: CharacterClass): string {
+  switch (characterClass) {
+    case 'Atleta':
+      return 'Soco Relâmpago';
+    case 'Empreendedor':
+      return 'Chuva de Moedas';
+    case 'Estudioso':
+      return 'Tacada de Livro';
+    case 'Disciplinado':
+    default:
+      return 'Soco Certo';
+  }
+}
+
+export const CAMPAIGN_ENEMIES_BY_BOSS: Record<BossId, readonly string[]> = {
+  preguica: [
+    'SOFÁ',
+    'COBERTOR',
+    'SONO',
+    'CANSAÇO',
+    'DESÂNIMO',
+    'CORPO PESADO',
+    'FALTA DE ENERGIA',
+    'VONTADE DE FICAR DEITADO',
+    'FALTA DE MOTIVAÇÃO',
+    'CORPO TRAVADO',
+  ],
+  distracao: [
+    'NOTIFICAÇÃO',
+    'CELULAR',
+    'REDE SOCIAL',
+    'TV LIGADA',
+    'CONVERSA PARALELA',
+    'MÚSICA ALTA',
+    'FALTA DE FOCO',
+    'PREGUIÇA DE ESTUDAR',
+    'PROCRASTINAÇÃO JR',
+    'MENTE BAGUNÇADA',
+  ],
+  procrastinacao: [
+    'DEPOIS EU FAÇO',
+    'AMANHÃ EU FAÇO',
+    '5 MINUTOS',
+    'MEDO DE ERRAR',
+    'PREGUIÇA DE COMEÇAR',
+    'TAREFA ACUMULADA',
+    'PRAZO ESTOURADO',
+    'DESORGANIZAÇÃO',
+    'FALTA DE ROTINA',
+    'MENTE ADIANDO',
+  ],
+  caos_financeiro: [
+    'IFOOD',
+    'PROMOÇÃO FALSA',
+    'GASTO POR IMPULSO',
+    'DÍVIDA NO CARTÃO',
+    'PARCELA ATRASADA',
+    'DINHEIRO SUMINDO',
+    'CONTA ACUMULADA',
+    'SEM RESERVA',
+    'CARTÃO ESTOURADO',
+    'DESCONTROLE TOTAL',
+  ],
+  caos_final: [
+    'SOMBRA DA DÚVIDA',
+    'ECOS DO CANSAÇO',
+    'DISTRAÇÃO CRÔNICA',
+    'DESPERDÍCIO',
+    'AUTOSSABOTAGEM',
+    'VÓRTICE DO CAOS',
+    'MEDO DE AVANÇAR',
+    'DESÂNIMO PROFUNDO',
+    'TEMPESTADE MENTAL',
+    'GUARDIÃO DO CAOS',
+  ],
+  ansiedade: [
+    'PRESSA',
+    'RUÍDO MENTAL',
+    'APERTO NO PEITO',
+    'PENSAMENTO ACEITO',
+    'MEDO DO AMANHÃ',
+    'INSÔNIA',
+    'TENSÃO',
+    'EXCESSO DE FUTURO',
+    'COLAPSO DE FOCO',
+    'NÉVOA MENTAL',
+  ],
+};
+
+export function getCampaignEnemiesForBoss(
+  bossId: BossId,
+  enemyLevel = 1
+): RpgCampaignEnemyDef[] {
+  const typeNames =
+    CAMPAIGN_ENEMIES_BY_BOSS[bossId] ?? CAMPAIGN_ENEMIES_BY_BOSS.preguica;
+  const list: RpgCampaignEnemyDef[] = [];
+  for (let i = 0; i < CAMPAIGN_TOTAL_ENEMIES; i++) {
+    const typeIndex = Math.floor(i / CAMPAIGN_ENEMIES_PER_TYPE);
+    list.push({
+      index: i,
+      typeIndex,
+      name: typeNames[typeIndex] ?? typeNames[0],
+      maxHp: getMinionMaxHpForLevel(enemyLevel, i % 3),
+    });
+  }
+  return list;
+}
+
+export function buildWaveEnemies(
+  bossId: BossId,
+  startIndex: number,
+  enemyLevel = 1
+): RpgCampaignEnemyView[] {
+  if (startIndex >= CAMPAIGN_TOTAL_ENEMIES) return [];
+  const L = clampRpgLevel(enemyLevel);
+  const enemies = getCampaignEnemiesForBoss(bossId, L);
+  const atk = getMinionDamageForLevel(L);
+  const spd = getMinionSpeedForLevel(L);
+  const wave: RpgCampaignEnemyView[] = [];
+  for (let offset = 0; offset < 3; offset++) {
+    const idx = startIndex + offset;
+    if (idx >= CAMPAIGN_TOTAL_ENEMIES) break;
+    const def = enemies[idx];
+    const maxHp = getMinionMaxHpForLevel(L, offset);
+    wave.push({
+      index: def.index,
+      typeIndex: def.typeIndex,
+      name: def.name,
+      hp: maxHp,
+      maxHp,
+      level: L,
+      attackDamage: atk,
+      speed: spd,
+    });
+  }
+  return wave;
+}
+
+export function getVisibleQueueEnemies(
+  boss: WeeklyBossState,
+  activeClassLevel = 1
+): RpgCampaignEnemyView[] {
+  const defeatedCount = Math.max(
+    0,
+    Math.min(CAMPAIGN_TOTAL_ENEMIES, boss.campaignDefeatedCount ?? 0)
+  );
+  if (defeatedCount >= CAMPAIGN_TOTAL_ENEMIES) return [];
+
+  const waveLevel = clampRpgLevel(boss.enemyLevel ?? activeClassLevel);
+
+  if (
+    Array.isArray(boss.currentWaveEnemies) &&
+    boss.currentWaveEnemies.length > 0 &&
+    boss.currentWaveEnemies.some((e) => e.hp > 0)
+  ) {
+    return boss.currentWaveEnemies.map((e) => {
+      const lvl = clampRpgLevel(e.level ?? waveLevel);
+      return {
+        ...e,
+        level: lvl,
+        attackDamage: e.attackDamage ?? getMinionDamageForLevel(lvl),
+        speed: e.speed ?? getMinionSpeedForLevel(lvl),
+        hp: Math.max(0, Math.min(e.maxHp, e.hp)),
+      };
+    });
+  }
+
+  const waveBase = Math.floor(defeatedCount / 3) * 3;
+  const enemies = getCampaignEnemiesForBoss(boss.bossId, waveLevel);
+  const atk = getMinionDamageForLevel(waveLevel);
+  const spd = getMinionSpeedForLevel(waveLevel);
+  const visible: RpgCampaignEnemyView[] = [];
+  for (let offset = 0; offset < 3; offset++) {
+    const idx = waveBase + offset;
+    if (idx >= CAMPAIGN_TOTAL_ENEMIES) break;
+    const def = enemies[idx];
+    const maxHp = getMinionMaxHpForLevel(waveLevel, offset);
+    let hp = maxHp;
+    if (idx < defeatedCount) {
+      hp = 0;
+    } else if (idx === defeatedCount) {
+      hp = Math.max(1, Math.min(maxHp, boss.currentEnemyHp ?? maxHp));
+    }
+    visible.push({
+      index: def.index,
+      typeIndex: def.typeIndex,
+      name: def.name,
+      hp,
+      maxHp,
+      level: waveLevel,
+      attackDamage: atk,
+      speed: spd,
+    });
+  }
+  return visible;
+}
 
 export function parseLocalDate(isoDate: string): Date {
   return new Date(`${isoDate}T12:00:00`);
@@ -108,36 +471,350 @@ export function getWeekWindow(todayISO: string): {
   };
 }
 
-export function getBossTemplateForWeek(weekStartISO: string): BossTemplate {
-  const anchor = '2026-11-30'; // Monday anchor so 1st week is Preguiça (1400)
-  const weeksSince = Math.floor(diffDaysISO(anchor, weekStartISO) / 7);
-  const idx = ((weeksSince % BOSS_ROSTER.length) + BOSS_ROSTER.length) % BOSS_ROSTER.length;
-  return BOSS_ROSTER[idx];
+export function getBossTemplateForStage(stageIndex: number): BossTemplate {
+  const len = BOSS_ROSTER.length;
+  const safeIdx = ((Math.floor(stageIndex) % len) + len) % len;
+  return BOSS_ROSTER[safeIdx];
+}
+
+export function getBossTemplateForWeek(
+  weekStartISO: string,
+  stageIndex?: number
+): BossTemplate {
+  if (typeof stageIndex === 'number' && Number.isFinite(stageIndex)) {
+    return getBossTemplateForStage(stageIndex);
+  }
+  const anchor = '2026-11-30'; // Monday anchor -> Stage 0 (Semana 1 - PREGUIÇA)
+  const weeksSince = Math.max(0, Math.floor(diffDaysISO(anchor, weekStartISO) / 7));
+  return getBossTemplateForStage(weeksSince);
+}
+
+export function getGuildClassesForUser(user: ApiceUserData): CharacterClass[] {
+  const set = new Set<CharacterClass>(user.guildClasses ?? []);
+  set.add(user.profile.characterClass);
+  if (user.classProgress) {
+    for (const cls of ['Atleta', 'Empreendedor', 'Estudioso', 'Disciplinado'] as CharacterClass[]) {
+      if ((user.classProgress[cls]?.missionsCompleted ?? 0) > 0) {
+        set.add(cls);
+      }
+    }
+  }
+  return Array.from(set);
+}
+
+export function hasCompleteGuildClasses(user: ApiceUserData): boolean {
+  const present = new Set(getGuildClassesForUser(user));
+  return (
+    present.has('Atleta') &&
+    present.has('Empreendedor') &&
+    present.has('Estudioso') &&
+    present.has('Disciplinado')
+  );
 }
 
 export function createWeeklyBoss(
   todayISO: string,
-  hpPenalty = 0
+  hpPenalty = 0,
+  stageIndex = 0,
+  enemyLevel = 1,
+  produtividadeAttr = 0
 ): WeeklyBossState {
   const { weekStartISO, weekEndISO } = getWeekWindow(todayISO);
-  const template = getBossTemplateForWeek(weekStartISO);
+  const template = getBossTemplateForStage(stageIndex);
+  const L = clampRpgLevel(enemyLevel);
   const safePenalty = Math.max(0, Math.round(hpPenalty));
+  const bossBaseHp = getBossMaxHpForLevel(L);
+  const starter = resolveWaveTurnStarter(produtividadeAttr, L);
+  const initialWave = buildWaveEnemies(template.id, 0, L);
+
   return {
     weekStartISO,
     weekEndISO,
     bossId: template.id,
     bossName: template.name,
     bossEmoji: template.emoji,
-    baseHp: template.baseHp,
+    weekNumber: template.weekNumber,
+    mainClass: template.mainClass,
+    mainAttribute: template.mainAttribute,
+    bossAttackDamage: getBossAttackDamageForLevel(L),
+    rpgVersion: 4,
+    baseHp: bossBaseHp,
     hpPenalty: safePenalty,
     healedHp: 0,
-    maxHp: template.baseHp + safePenalty,
+    maxHp: bossBaseHp + safePenalty,
+    campaignDefeatedCount: 0,
+    campaignWaveIndex: 0,
+    currentWaveEnemies: initialWave,
+    currentEnemyHp: initialWave[0]?.hp ?? getMinionMaxHpForLevel(L, 0),
+    enemyLevel: L,
+    waveStarter: starter,
+    waveTurnPhase: starter,
+    waveOpeningPending: starter === 'enemies',
     status: 'active',
     damageByDate: {},
     visitDates: [todayISO],
     counterattackDates: [],
     events: [],
   };
+}
+
+export function calculateRpgMissionDamage(params: {
+  swordDamage?: number;
+  classLevel?: number;
+  forcaValue?: number;
+  conhecimentoValue?: number;
+  atkPotionActive?: boolean;
+  attrName: AttributeKey;
+  attrValue: number;
+  productivityValue: number;
+  userClass: CharacterClass;
+  boss: WeeklyBossState;
+  hasAllGuildClasses: boolean;
+  missionTitle: string;
+}): RpgAttackBreakdown {
+  const template =
+    BOSS_ROSTER.find((b) => b.id === params.boss.bossId) ?? BOSS_ROSTER[0];
+  const mainClass = params.boss.mainClass ?? template.mainClass;
+  const isFinalChaos =
+    template.isFinalChaos || params.boss.bossId === 'caos_final';
+
+  // Wrong class deals 0 damage ("Imune! Troque para {CLASS}")
+  const isClassMatch =
+    mainClass === 'Todas' || mainClass === params.userClass;
+
+  const classLevel = clampRpgLevel(params.classLevel ?? params.boss.enemyLevel ?? 1);
+  const baseLvlDmg = getPlayerBaseDamageForLevel(classLevel);
+  const forca = Math.max(0, params.forcaValue ?? 0);
+  const conhecimento = Math.max(0, params.conhecimentoValue ?? 0);
+
+  if (!isClassMatch) {
+    return {
+      id: `atk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      damage: 0,
+      swordDamage: baseLvlDmg,
+      attrName: params.attrName,
+      attrValue: Math.max(0, params.attrValue),
+      productivityPct: Math.max(0, params.productivityValue),
+      classMultiplier: 0,
+      shieldMultiplier: 1,
+      immune: true,
+      isCrit: false,
+      atkPotionUsed: false,
+      missionTitle: params.missionTitle,
+      timestamp: Date.now(),
+    };
+  }
+
+  // FORÇA: a cada 10 pontos de Força = +1 de dano no ataque do player
+  const forcaBonus = Math.floor(forca / 10);
+  const atkBuffMultiplier = params.atkPotionActive ? 2 : 1;
+
+  // CONHECIMENTO: a cada 10 pontos = +0,5% de chance de crítico (2x o dano normal)
+  const critChancePct = Math.min(75, Math.floor(conhecimento / 10) * 0.5);
+  const isCrit = critChancePct > 0 && Math.random() * 100 < critChancePct;
+  const critMultiplier = isCrit ? 2 : 1;
+
+  const classMultiplier = 1;
+  const shieldMultiplier = isFinalChaos && !params.hasAllGuildClasses ? 0.5 : 1;
+
+  const rawDamage = (baseLvlDmg + forcaBonus) * atkBuffMultiplier * critMultiplier;
+  const finalDamage = Math.max(
+    1,
+    Math.round(rawDamage * classMultiplier * shieldMultiplier)
+  );
+
+  return {
+    id: `atk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    damage: finalDamage,
+    swordDamage: baseLvlDmg + forcaBonus,
+    attrName: params.attrName,
+    attrValue: Math.max(0, params.attrValue),
+    productivityPct: Math.max(0, params.productivityValue),
+    classMultiplier,
+    shieldMultiplier,
+    immune: false,
+    isCrit,
+    atkPotionUsed: Boolean(params.atkPotionActive),
+    missionTitle: params.missionTitle,
+    timestamp: Date.now(),
+  };
+}
+
+export function applyCampaignAttackDamage(
+  boss: WeeklyBossState,
+  damage: number,
+  sourceKey: string,
+  date: string,
+  missionTitle: string,
+  targetId: RpgTargetId = 'minion1',
+  nextWaveLevel = 1,
+  produtividadeAttr = 0
+): {
+  updatedBoss: WeeklyBossState;
+  killedNames: string[];
+  hitTargetName: string;
+  hitTargetId: RpgTargetId;
+  hitFinalBoss: boolean;
+  reachedFinalBossNow: boolean;
+  waveCleared: boolean;
+  clearedWaveMinionsCount: number;
+} {
+  if (boss.status === 'defeated' || damage <= 0) {
+    return {
+      updatedBoss: boss,
+      killedNames: [],
+      hitTargetName: boss.bossName.toUpperCase(),
+      hitTargetId: 'boss',
+      hitFinalBoss: false,
+      reachedFinalBossNow: false,
+      waveCleared: false,
+      clearedWaveMinionsCount: 0,
+    };
+  }
+
+  const L = clampRpgLevel(nextWaveLevel);
+  const defeatedCount = Math.max(
+    0,
+    Math.min(CAMPAIGN_TOTAL_ENEMIES, boss.campaignDefeatedCount ?? 0)
+  );
+
+  if (defeatedCount < CAMPAIGN_TOTAL_ENEMIES) {
+    const currentWave = getVisibleQueueEnemies(boss, L);
+    const preferredSlot =
+      targetId === 'minion2' ? 1 : targetId === 'minion3' ? 2 : 0;
+    const preferredAlive =
+      currentWave[preferredSlot] && currentWave[preferredSlot].hp > 0;
+    const resolvedSlot = preferredAlive
+      ? preferredSlot
+      : Math.max(
+          0,
+          currentWave.findIndex((e) => e.hp > 0)
+        );
+    const targetEnemy = currentWave[resolvedSlot];
+    const resolvedTargetId: RpgTargetId =
+      resolvedSlot === 1 ? 'minion2' : resolvedSlot === 2 ? 'minion3' : 'minion1';
+
+    if (!targetEnemy) {
+      return {
+        updatedBoss: boss,
+        killedNames: [],
+        hitTargetName: boss.bossName.toUpperCase(),
+        hitTargetId: 'boss',
+        hitFinalBoss: false,
+        reachedFinalBossNow: true,
+        waveCleared: true,
+        clearedWaveMinionsCount: 0,
+      };
+    }
+
+    const safeDmg = Math.max(1, Math.round(damage));
+    const nextHp = Math.max(0, targetEnemy.hp - safeDmg);
+    const killedThisEnemy = targetEnemy.hp > 0 && nextHp === 0;
+    const killedNames = killedThisEnemy ? [targetEnemy.name] : [];
+
+    const updatedWave = currentWave.map((e, idx) =>
+      idx === resolvedSlot ? { ...e, hp: nextHp } : e
+    );
+
+    const nextDefeatedCount = Math.min(
+      CAMPAIGN_TOTAL_ENEMIES,
+      defeatedCount + (killedThisEnemy ? 1 : 0)
+    );
+    const waveCleared = updatedWave.every((e) => e.hp <= 0);
+    const currentWaveIdx =
+      boss.campaignWaveIndex ?? Math.floor(defeatedCount / 3);
+    const visitSet = new Set([...(boss.visitDates ?? []), date]);
+    const reachedFinalBossNow =
+      waveCleared && nextDefeatedCount >= CAMPAIGN_TOTAL_ENEMIES;
+
+    if (!waveCleared) {
+      const firstAlive = updatedWave.find((e) => e.hp > 0);
+      return {
+        updatedBoss: {
+          ...boss,
+          campaignDefeatedCount: nextDefeatedCount,
+          campaignWaveIndex: currentWaveIdx,
+          currentWaveEnemies: updatedWave,
+          currentEnemyHp: firstAlive ? firstAlive.hp : 0,
+          waveTurnPhase: 'player',
+          waveOpeningPending: false,
+          visitDates: Array.from(visitSet).sort(),
+        },
+        killedNames,
+        hitTargetName: targetEnemy.name,
+        hitTargetId: resolvedTargetId,
+        hitFinalBoss: false,
+        reachedFinalBossNow: false,
+        waveCleared: false,
+        clearedWaveMinionsCount: 0,
+      };
+    }
+
+    // All 3 minions of this wave were defeated -> advance scenario/wave at current class level!
+    const nextWaveIdx = currentWaveIdx + 1;
+    const nextWave = reachedFinalBossNow
+      ? []
+      : buildWaveEnemies(boss.bossId, nextDefeatedCount, L);
+    const nextStarter = resolveWaveTurnStarter(produtividadeAttr, L);
+    const bossMaxForLevel = getBossMaxHpForLevel(L);
+
+    return {
+      updatedBoss: {
+        ...boss,
+        campaignDefeatedCount: nextDefeatedCount,
+        campaignWaveIndex: nextWaveIdx,
+        currentWaveEnemies: nextWave,
+        currentEnemyHp: nextWave[0]?.hp ?? 0,
+        enemyLevel: L,
+        baseHp: reachedFinalBossNow ? bossMaxForLevel : boss.baseHp,
+        maxHp: reachedFinalBossNow ? bossMaxForLevel : boss.maxHp,
+        bossAttackDamage: getBossAttackDamageForLevel(L),
+        waveStarter: nextStarter,
+        waveTurnPhase: nextStarter,
+        waveOpeningPending: nextStarter === 'enemies',
+        visitDates: Array.from(visitSet).sort(),
+      },
+      killedNames,
+      hitTargetName: targetEnemy.name,
+      hitTargetId: resolvedTargetId,
+      hitFinalBoss: false,
+      reachedFinalBossNow,
+      waveCleared: true,
+      clearedWaveMinionsCount: currentWave.length,
+    };
+  }
+
+  const syncedBoss: WeeklyBossState = {
+    ...boss,
+    enemyLevel: L,
+    bossAttackDamage: getBossAttackDamageForLevel(L),
+  };
+
+  const updatedBoss = applyBossDamageEvent(syncedBoss, {
+    sourceKey,
+    date,
+    amount: damage,
+    label: missionTitle,
+  });
+
+  return {
+    updatedBoss,
+    killedNames: [],
+    hitTargetName: boss.bossName.toUpperCase(),
+    hitTargetId: 'boss',
+    hitFinalBoss: true,
+    reachedFinalBossNow: false,
+    waveCleared: false,
+    clearedWaveMinionsCount: 0,
+  };
+}
+
+export function calculateMissedDayPlayerDamage(
+  maxPlayerHp: number,
+  disciplinaValue: number
+): number {
+  const baseThird = Math.ceil(Math.max(10, maxPlayerHp) * 0.35);
+  return calculateEnemyAttackDamageOnPlayer(baseThird, disciplinaValue);
 }
 
 export interface EvaluatedBoss {
@@ -158,6 +835,11 @@ export interface EvaluatedBoss {
   todayRawDamage: number;
   todayEffectiveDamage: number;
   isMonthlyChef: boolean;
+  isFinalChaos: boolean;
+  weekNumber: number;
+  mainClass: CharacterClass | 'Todas';
+  mainAttribute: AttributeKey | 'Todos';
+  bossAttackDamage: number;
   consecutiveMissedDays: number;
   ragePct: 0 | 50 | 100;
   rageLevel: 'calmo' | 'bravo' | 'furioso';
@@ -173,9 +855,6 @@ export function evaluateWeeklyBoss(
   const template =
     BOSS_ROSTER.find((b) => b.id === boss.bossId) ?? BOSS_ROSTER[0];
   const maxHp = Math.max(100, boss.maxHp);
-  const day1MinRemaining = Math.round(maxHp * 0.6); // 60% minimum HP on Day 1 (1800 / 3000)
-  const day1Cap = Math.max(100, maxHp - day1MinRemaining); // 40% max effective damage on Day 1 (1200)
-  const laterDayCap = Math.max(100, Math.round(maxHp * 0.4));
 
   const dateSet = new Set<string>([
     ...Object.keys(boss.damageByDate ?? {}),
@@ -184,40 +863,19 @@ export function evaluateWeeklyBoss(
   ]);
 
   const activeWindowDates = Array.from(dateSet)
-    .filter((d) => d >= boss.weekStartISO && d <= boss.weekEndISO && d <= todayISO)
+    .filter((d) => d <= todayISO)
     .sort();
 
   const attackedDates = activeWindowDates.filter(
     (d) => (boss.damageByDate?.[d] ?? 0) > 0
   );
-  const firstAttackDate = attackedDates[0] ?? null;
 
+  // Direct sum of all damage dealt to this Boss (instant HP reduction on every mission)
   let totalDealt = 0;
-  let carryPool = 0;
-  let storedDamageToday = 0;
-  let hitDailyCapToday = false;
-  let todayEffectiveDamage = 0;
-
-  if (firstAttackDate) {
-    for (const d of activeWindowDates) {
-      if (d < firstAttackDate) continue;
-      const raw = Math.max(0, boss.damageByDate?.[d] ?? 0);
-      const isFirstAttackDay = d === firstAttackDate;
-      const cap = isFirstAttackDay ? day1Cap : laterDayCap;
-      const available = isFirstAttackDay ? raw : raw + carryPool;
-      const dealt = Math.min(cap, available, Math.max(0, maxHp - totalDealt));
-      const excess = Math.max(0, available - Math.min(cap, available));
-
-      totalDealt += dealt;
-      carryPool = excess;
-
-      if (d === todayISO) {
-        todayEffectiveDamage = dealt;
-        storedDamageToday = carryPool;
-        hitDailyCapToday = carryPool > 0;
-      }
-    }
+  for (const dmg of Object.values(boss.damageByDate ?? {})) {
+    totalDealt += Math.max(0, dmg);
   }
+  const todayRawDamage = Math.max(0, boss.damageByDate?.[todayISO] ?? 0);
 
   const healedHp = Math.max(0, Math.round(boss.healedHp ?? 0));
   const remainingHp =
@@ -238,7 +896,6 @@ export function evaluateWeeklyBoss(
   const missedYesterday =
     boss.status === 'active' &&
     remainingHp > 0 &&
-    yesterdayISO >= boss.weekStartISO &&
     (boss.damageByDate?.[yesterdayISO] ?? 0) === 0;
 
   const usedFourStrongDaysAlert =
@@ -246,14 +903,12 @@ export function evaluateWeeklyBoss(
     remainingHp > 0 &&
     attackedDates.length >= 4;
 
-  // Compute consecutive missed days before todayISO within the Boss lifespan
-  const attackedToday = (boss.damageByDate?.[todayISO] ?? 0) > 0;
+  const attackedToday = todayRawDamage > 0;
   const earliestVisit =
     boss.visitDates && boss.visitDates.length > 0
       ? [...boss.visitDates].sort()[0]
       : todayISO;
-  const trackingStart =
-    earliestVisit > boss.weekStartISO ? earliestVisit : boss.weekStartISO;
+  const trackingStart = earliestVisit;
 
   let consecutiveMissedDays = 0;
   if (boss.status === 'active' && remainingHp > 0 && !attackedToday) {
@@ -286,10 +941,9 @@ export function evaluateWeeklyBoss(
   const isNearEscape =
     boss.status === 'active' && remainingHp > 0 && consecutiveMissedDays >= 4;
 
-  // Attack combo streak (consecutive days attacking Boss up to today or yesterday)
   let attackStreakDays = 0;
-  let streakCursor = (boss.damageByDate?.[todayISO] ?? 0) > 0 ? todayISO : yesterdayISO;
-  while (streakCursor >= boss.weekStartISO) {
+  let streakCursor = attackedToday ? todayISO : yesterdayISO;
+  while (streakCursor >= trackingStart) {
     if ((boss.damageByDate?.[streakCursor] ?? 0) > 0) {
       attackStreakDays += 1;
       streakCursor = shiftDateISO(streakCursor, -1);
@@ -309,13 +963,18 @@ export function evaluateWeeklyBoss(
     daysUntilSunday,
     paceDenominatorDays,
     neededPerDay,
-    storedDamageToday,
-    hitDailyCapToday,
+    storedDamageToday: 0,
+    hitDailyCapToday: false,
     missedYesterday,
     usedFourStrongDaysAlert,
-    todayRawDamage: Math.max(0, boss.damageByDate?.[todayISO] ?? 0),
-    todayEffectiveDamage,
+    todayRawDamage,
+    todayEffectiveDamage: todayRawDamage,
     isMonthlyChef: Boolean(template.isMonthlyChef),
+    isFinalChaos: Boolean(template.isFinalChaos),
+    weekNumber: boss.weekNumber ?? template.weekNumber,
+    mainClass: boss.mainClass ?? template.mainClass,
+    mainAttribute: boss.mainAttribute ?? template.mainAttribute,
+    bossAttackDamage: boss.bossAttackDamage ?? template.bossAttackDamage,
     consecutiveMissedDays,
     ragePct,
     rageLevel,
@@ -327,10 +986,12 @@ export function evaluateWeeklyBoss(
 
 export function resolveBossCounterattackForToday(
   boss: WeeklyBossState,
-  userTotalXp: number,
-  userCoins: number,
+  disciplinaValue: number,
+  userHasActivityYesterday: boolean,
   hasSupremeHunter: boolean,
-  todayISO: string
+  todayISO: string,
+  maxPlayerHp = 290,
+  lastActiveDateISO?: string
 ): {
   updatedBoss: WeeklyBossState;
   counterattack: BossCounterattackEvent | null;
@@ -344,59 +1005,72 @@ export function resolveBossCounterattackForToday(
   }
 
   const evalNow = evaluateWeeklyBoss(boss, todayISO);
-  if (evalNow.consecutiveMissedDays < 2) {
+  const yesterdayISO = shiftDateISO(todayISO, -1);
+  const earliestVisit =
+    boss.visitDates && boss.visitDates.length > 0
+      ? [...boss.visitDates].sort()[0]
+      : todayISO;
+
+  // Player only takes damage if they existed/visited yesterday or earlier AND did no mission/damage yesterday
+  const existedBeforeToday = earliestVisit <= yesterdayISO;
+  const missedYesterday =
+    existedBeforeToday &&
+    !userHasActivityYesterday &&
+    (boss.damageByDate?.[yesterdayISO] ?? 0) === 0;
+
+  if (!missedYesterday) {
     return { updatedBoss: boss, counterattack: null };
   }
 
-  const missed = evalNow.consecutiveMissedDays;
+  // Count how many unpunished consecutive days were missed up to yesterday
+  const prevCounterDate =
+    boss.counterattackDates && boss.counterattackDates.length > 0
+      ? [...boss.counterattackDates].sort().slice(-1)[0]
+      : undefined;
+  const referenceDate =
+    lastActiveDateISO && lastActiveDateISO >= earliestVisit
+      ? lastActiveDateISO
+      : earliestVisit;
+  const baseline =
+    prevCounterDate && prevCounterDate > referenceDate
+      ? prevCounterDate
+      : referenceDate;
+  const unpunishedMissedDays = Math.max(1, diffDaysISO(baseline, todayISO));
+
+  const perDayDmg = calculateMissedDayPlayerDamage(maxPlayerHp, disciplinaValue);
   const defenseMult = hasSupremeHunter ? 0.5 : 1;
-
-  let xpLost = 0;
-  let coinsLost = 0;
-  let healHp = 0;
-  let isNearEscape = false;
-  let message = '';
-
-  if (missed === 2) {
-    const rawXp = Math.round(50 * defenseMult);
-    xpLost = Math.min(Math.max(0, userTotalXp), rawXp);
-    message = `👹 O BOSS ${boss.bossName.toUpperCase()} TE ATACOU! Você perdeu -${xpLost} XP por ficar 2 dias sem treinar. Ataque hoje para se vingar!`;
-  } else if (missed === 3) {
-    const rawXp = Math.round(100 * defenseMult);
-    const rawCoins = Math.round(50 * defenseMult);
-    xpLost = Math.min(Math.max(0, userTotalXp), rawXp);
-    coinsLost = Math.min(Math.max(0, userCoins), rawCoins);
-    healHp = 100;
-    message = `👹 O BOSS FICOU MAIS FORTE! Você perdeu -${xpLost} XP e -${coinsLost} Moedas. Ele recuperou +100 HP!`;
-  } else {
-    healHp = 200;
-    isNearEscape = true;
-    message = `💀 O Boss está quase escapando! Ele recuperou +200 HP. Se você não atacar hoje, ele escapa no domingo!`;
-  }
-
-  const protectedBySupremeHunter =
-    hasSupremeHunter && (missed === 2 || missed === 3);
+  const effectivePerDay = Math.max(1, Math.round(perDayDmg * defenseMult));
+  const playerHpLost =
+    unpunishedMissedDays >= 3
+      ? Math.max(maxPlayerHp, effectivePerDay * unpunishedMissedDays)
+      : Math.min(maxPlayerHp, effectivePerDay * unpunishedMissedDays);
 
   const nextCounterattackDates = [...(boss.counterattackDates ?? []), todayISO];
   const updatedBoss: WeeklyBossState = {
     ...boss,
-    healedHp: (boss.healedHp ?? 0) + healHp,
     counterattackDates: nextCounterattackDates,
   };
+
+  const totalMissed = Math.max(unpunishedMissedDays, evalNow.consecutiveMissedDays);
+  const lostByThreeDays = totalMissed >= 3;
 
   return {
     updatedBoss,
     counterattack: {
       date: todayISO,
-      missedDays: missed,
+      missedDays: totalMissed,
       bossName: boss.bossName,
       bossEmoji: boss.bossEmoji,
-      xpLost,
-      coinsLost,
-      bossHealedHp: healHp,
-      protectedBySupremeHunter,
-      message,
-      isNearEscape,
+      xpLost: 0,
+      coinsLost: 0,
+      playerHpLost,
+      formulaDetail: `Dias sem missão: ${totalMissed} (3 dias sem missão = derrota) · -${playerHpLost} HP`,
+      bossHealedHp: 0,
+      protectedBySupremeHunter: hasSupremeHunter,
+      message: lostByThreeDays
+        ? `${boss.bossEmoji} Você ficou ${totalMissed} dias sem fazer missões e foi derrotado! Use um Revive na Loja para voltar à batalha.`
+        : `${boss.bossEmoji} Você falhou ontem (${totalMissed}/3 dias) e levou -${playerHpLost} HP! Faça suas missões hoje para não perder.`,
+      isNearEscape: totalMissed >= 2,
     },
   };
 }
@@ -406,9 +1080,6 @@ export function applyBossDamageEvent(
   event: WeeklyBossDamageEvent
 ): WeeklyBossState {
   if (boss.status === 'defeated') return boss;
-  if (event.date < boss.weekStartISO || event.date > boss.weekEndISO) {
-    return boss;
-  }
   if (boss.events.some((ev) => ev.sourceKey === event.sourceKey)) {
     return boss;
   }
@@ -455,36 +1126,70 @@ export function revokeBossDamageEvent(
   };
 }
 
-export function getTimeRemainingToSundayLabel(weekEndISO: string): string {
+export function getSundayCountdownInfo(weekEndISO: string): {
+  label: string;
+  isUrgentUnder24h: boolean;
+  diffMs: number;
+} {
   const now = new Date();
   const end = new Date(`${weekEndISO}T23:59:59`);
   const diffMs = Math.max(0, end.getTime() - now.getTime());
-  const days = Math.floor(diffMs / 86400000);
-  const hours = Math.floor((diffMs % 86400000) / 3600000);
-  return `${days}d ${hours}h`;
+  const isUrgentUnder24h = diffMs < 86400000;
+
+  if (!isUrgentUnder24h) {
+    const days = Math.floor(diffMs / 86400000);
+    return {
+      label: days === 1 ? 'Falta 1 dia' : `Faltam ${days} dias`,
+      isUrgentUnder24h: false,
+      diffMs,
+    };
+  }
+
+  const hours = Math.floor(diffMs / 3600000);
+  const mins = Math.floor((diffMs % 3600000) / 60000);
+  const secs = Math.floor((diffMs % 60000) / 1000);
+  return {
+    label: `Faltam ${String(hours).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`,
+    isUrgentUnder24h: true,
+    diffMs,
+  };
+}
+
+export function getTimeRemainingToSundayLabel(weekEndISO: string): string {
+  return getSundayCountdownInfo(weekEndISO).label;
 }
 
 export function buildVictoryOutcome(
   boss: WeeklyBossState,
-  defeatedInDays: number
+  defeatedInDays: number,
+  currentStageIndex = 0
 ): BossOutcomeModalData {
-  const template = BOSS_ROSTER.find((b) => b.id === boss.bossId);
+  const template =
+    BOSS_ROSTER.find((b) => b.id === boss.bossId) ??
+    getBossTemplateForStage(currentStageIndex);
+  const nextTemplate = getBossTemplateForStage(currentStageIndex + 1);
   return {
     type: 'victory',
     weekStartISO: boss.weekStartISO,
     bossName: boss.bossName,
     bossEmoji: boss.bossEmoji,
     defeatedInDays: Math.max(1, defeatedInDays),
-    xpDelta: BOSS_VICTORY_REWARDS.XP,
-    coinsDelta: BOSS_VICTORY_REWARDS.COINS,
-    titleUnlocked: template?.victoryTitleName ?? BOSS_VICTORY_REWARDS.TITLE_NAME,
+    xpDelta: template.xpReward,
+    coinsDelta: template.coinsReward,
+    titleUnlocked: template.victoryTitleName ?? BOSS_VICTORY_REWARDS.TITLE_NAME,
+    nextBossLabel: `Semana ${nextTemplate.weekNumber} - ${nextTemplate.name} (HP ${nextTemplate.baseHp}) · Começa Segunda 00:00`,
   };
 }
 
 export function buildDefeatOutcome(
   boss: WeeklyBossState,
-  evalResult: EvaluatedBoss
+  evalResult: EvaluatedBoss,
+  nextStageIndex?: number
 ): BossOutcomeModalData {
+  const nextTemplate =
+    typeof nextStageIndex === 'number'
+      ? getBossTemplateForStage(nextStageIndex)
+      : undefined;
   return {
     type: 'defeat',
     weekStartISO: boss.weekStartISO,
@@ -492,7 +1197,19 @@ export function buildDefeatOutcome(
     bossEmoji: boss.bossEmoji,
     damagePct: evalResult.defeatedPct,
     remainingHp: evalResult.remainingHp,
-    xpDelta: -BOSS_DEFEAT_PENALTY.XP_LOSS,
-    coinsDelta: 0,
+    defeatedEnemiesCount: Math.max(
+      0,
+      Math.min(CAMPAIGN_TOTAL_ENEMIES, boss.campaignDefeatedCount ?? 0)
+    ),
+    xpDelta: 0,
+    coinsDelta: -BOSS_DEFEAT_PENALTY.COINS_LOSS,
+    coinsLost: BOSS_DEFEAT_PENALTY.COINS_LOSS,
+    hpLost: BOSS_DEFEAT_PENALTY.HP_LOSS,
+    streakReset: true,
+    escapeBanner:
+      'Você não matou o Boss a tempo! Ele escapou. -100 HP / -200 moedas',
+    nextBossLabel: nextTemplate
+      ? `Semana ${nextTemplate.weekNumber} - ${nextTemplate.name} (0/50)`
+      : undefined,
   };
 }

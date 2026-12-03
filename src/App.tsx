@@ -30,6 +30,7 @@ import { TitleUnlockPopupModal } from './components/common/TitleUnlockPopupModal
 import { BossCounterattackModal } from './components/common/BossCounterattackModal';
 import { UserAvatarSkin } from './components/common/UserAvatarSkin';
 import { LevelUpModal } from './components/common/LevelUpModal';
+import { ClassLevelUpModal } from './components/common/ClassLevelUpModal';
 import { BossOutcomeModal } from './components/common/BossOutcomeModal';
 
 class ErrorBoundary extends React.Component<
@@ -103,8 +104,11 @@ function AppContent() {
     dismissUnlockCelebration,
     levelUpCelebration,
     dismissLevelUpCelebration,
+    classLevelUpCelebration,
+    dismissClassLevelUpCelebration,
     routineMasterUnlockedAt,
     buyShopItem,
+    useRpgPotion,
     equipCosmetic,
     equipTitle,
     dismissTitleUnlockPopup,
@@ -142,6 +146,10 @@ function AppContent() {
     updatePersonalRecord,
     deletePersonalRecord,
     dismissBossOutcome,
+    dismissLastRpgAttack,
+    executeRpgAttack,
+    resolveOpeningEnemyTurn,
+    bossHit,
     loadDemoData,
     clearDemoData,
   } = useApiceStore();
@@ -311,7 +319,7 @@ function AppContent() {
         </div>
 
         {/* Viewport Content with smooth right-to-left tab slide */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 overflow-x-hidden">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-10 overflow-x-hidden">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -323,11 +331,17 @@ function AppContent() {
               {activeTab === 'home' && (
                 <HomeView
                   user={activeUser}
+                  bossHit={bossHit}
                   onToggleTask={toggleTaskCompletion}
+                  onExecuteAttack={executeRpgAttack}
+                  onResolveOpeningEnemyTurn={resolveOpeningEnemyTurn}
+                  onUsePotion={useRpgPotion}
                   onDepositToGoal={depositToGoal}
                   onNavigate={navigate}
                   onLoadDemo={loadDemoData}
                   onClearDemo={clearDemoData}
+                  onUpdateProfile={updateProfile}
+                  onDismissLastAttack={dismissLastRpgAttack}
                   onCheckIn={checkInToday}
                   onOpenShop={() => setIsShopOpen(true)}
                   onOpenSkinShop={() => setIsSkinShopOpen(true)}
@@ -501,12 +515,18 @@ function AppContent() {
         onOpenShop={() => setIsShopOpen(true)}
       />
 
+      <ClassLevelUpModal
+        celebration={classLevelUpCelebration}
+        onDismiss={dismissClassLevelUpCelebration}
+      />
+
       <ShopModal
         isOpen={isShopOpen}
         onClose={() => setIsShopOpen(false)}
         user={activeUser}
         onBuyItem={buyShopItem}
         onEquipCosmetic={equipCosmetic}
+        onUsePotion={useRpgPotion}
       />
 
       <SkinShopModal

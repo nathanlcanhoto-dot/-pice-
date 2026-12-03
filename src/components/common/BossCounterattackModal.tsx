@@ -58,6 +58,16 @@ export const BossCounterattackModal: React.FC<BossCounterattackModalProps> = ({
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-mono-num">
+          {(event.playerHpLost ?? 0) > 0 && (
+            <div className="rounded-xl border border-rose-500/60 bg-rose-500/20 py-2.5 px-3 font-extrabold text-rose-100 sm:col-span-2">
+              ❤️ -{event.playerHpLost} HP do Jogador
+              {event.formulaDetail && (
+                <div className="text-[11px] font-semibold text-rose-200/85 mt-1">
+                  {event.formulaDetail}
+                </div>
+              )}
+            </div>
+          )}
           {event.xpLost > 0 && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 py-2.5 px-3 font-extrabold text-rose-200">
               -{event.xpLost} XP

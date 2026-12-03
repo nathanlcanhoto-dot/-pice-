@@ -5,16 +5,18 @@ import { computeStreak, getTodayISO } from '../../utils/rpg';
 
 interface StreakWidgetProps {
   consistencyLog: Record<string, number>;
+  streakResetDate?: string;
   onCheckIn?: () => void;
   isCheckedInToday?: boolean;
 }
 
 export const StreakWidget: React.FC<StreakWidgetProps> = ({
   consistencyLog,
+  streakResetDate,
   isCheckedInToday,
 }) => {
   const todayISO = getTodayISO();
-  const streak = computeStreak(consistencyLog, todayISO);
+  const streak = computeStreak(consistencyLog, todayISO, streakResetDate);
   const prevCheckedRef = useRef<boolean>(Boolean(isCheckedInToday));
   const [shouldJump, setShouldJump] = useState(false);
 
@@ -45,7 +47,9 @@ export const StreakWidget: React.FC<StreakWidgetProps> = ({
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     const dateISO = `${y}-${m}-${day}`;
-    const hasDone = (consistencyLog[dateISO] ?? 0) > 0;
+    const hasDone =
+      (consistencyLog[dateISO] ?? 0) > 0 &&
+      (!streakResetDate || dateISO > streakResetDate);
     return {
       dateISO,
       label,

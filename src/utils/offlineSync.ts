@@ -90,6 +90,23 @@ export async function recoverStoreFromIndexedDB(): Promise<ApiceStorageRoot | nu
   }
 }
 
+export async function clearIndexedDBVault(): Promise<void> {
+  const db = await openVaultDB();
+  if (!db) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore cleanup failures
+  } finally {
+    db.close();
+  }
+}
+
 export function loadOutboxQueue(): SyncQueueItem[] {
   try {
     const raw = localStorage.getItem(OUTBOX_STORAGE_KEY);

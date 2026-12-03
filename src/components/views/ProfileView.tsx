@@ -17,8 +17,11 @@ import {
   evaluateAchievements,
   evaluateAllClassProgress,
   formatDateBR,
+  getClassLevelInfo,
   getLevelInfo,
+  getTodayISO,
 } from '../../utils/rpg';
+import { getWeekWindow } from '../../utils/bossEngine';
 import {
   getEquippedSkins,
   getEquippedTitleInfo,
@@ -293,11 +296,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 Classe Inicial & Arquétipo
               </h2>
               <p className="text-xs text-[#8CA8D4]">
-                Troque de classe quando quiser sem perder progresso. Complete todas as classes para liberar o título supremo.
+                Troca livre a qualquer momento sem perder atributos ou progresso. Carrega as 40 missões diárias da classe selecionada.
               </p>
             </div>
-            <span className="rounded-lg border border-[#438DFF]/40 bg-[#12315B] px-2.5 py-1 text-[11px] font-semibold text-[#82B6FF]">
-              Complete todas as classes
+            <span className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+              Troca livre · Sem bloqueio
             </span>
           </div>
           <div className="space-y-2.5">
@@ -308,33 +311,58 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               const clsReport = allClassProgress.perClass.find(
                 (c) => c.characterClass === clsKey
               );
+              const clsLevelInfo = getClassLevelInfo(user.classXp?.[clsKey] ?? 0);
               return (
                 <button
                   key={clsKey}
                   type="button"
                   onClick={() => onUpdateProfile({ characterClass: clsKey })}
-                  className={`w-full text-left rounded-xl border p-3.5 transition-colors flex items-center justify-between gap-3 ${
+                  className={`w-full text-left rounded-xl border p-3.5 transition-colors flex flex-col gap-2.5 ${
                     active
                       ? 'border-[#438DFF] bg-[#12315B]'
                       : 'border-[#1D3E73] bg-[#081426]/60 hover:border-[#438DFF]/50'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-[#EAF1FF]">
-                        {meta.title}
-                      </span>
-                      <span className="text-[11px] font-mono-num text-[#82B6FF]">
-                        {missionsCount} missões/dia · {clsReport?.unlockedCount ?? 0}/{clsReport?.totalCount ?? 40} conquistas
-                      </span>
+                  <div className="flex items-center justify-between gap-3 w-full">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-extrabold text-[#EAF1FF]">
+                          {meta.title.toUpperCase()} - NV. {clsLevelInfo.level}
+                        </span>
+                        <span className="text-[11px] font-mono-num text-[#82B6FF]">
+                          {missionsCount} missões/dia · {clsReport?.unlockedCount ?? 0}/{clsReport?.totalCount ?? 40} conquistas
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#9BB5DC] mt-0.5">
+                        {meta.tagline}
+                      </div>
                     </div>
-                    <div className="text-xs text-[#9BB5DC] mt-0.5">
-                      {meta.tagline}
+                    {active && (
+                      <CheckCircle2 className="w-5 h-5 text-[#438DFF] shrink-0" />
+                    )}
+                  </div>
+
+                  {/* Class XP Progress Bar (1..99, 50 + level*10) */}
+                  <div className="w-full space-y-1">
+                    <div className="h-2 w-full rounded-full bg-[#081426] border border-[#1D3E73]/70 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#60A5FA] transition-all duration-300"
+                        style={{ width: `${clsLevelInfo.progressPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono-num text-[#9BB5DC]">
+                      <span>
+                        {clsLevelInfo.isMaxLevel
+                          ? 'Nível Máximo (NV. 99)'
+                          : `Faltam ${clsLevelInfo.xpRemainingToNext.toLocaleString('pt-BR')} XP para NV. ${clsLevelInfo.level + 1}`}
+                      </span>
+                      {!clsLevelInfo.isMaxLevel && (
+                        <span className="text-[#82B6FF]">
+                          {clsLevelInfo.currentXpInLevel}/{clsLevelInfo.xpRequiredForNext} XP
+                        </span>
+                      )}
                     </div>
                   </div>
-                  {active && (
-                    <CheckCircle2 className="w-5 h-5 text-[#438DFF] shrink-0" />
-                  )}
                 </button>
               );
             })}

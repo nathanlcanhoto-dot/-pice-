@@ -68,8 +68,8 @@ export const BossOutcomeModal: React.FC<BossOutcomeModalProps> = ({
                 🎉 BOSS DERROTADO!
               </h2>
               <p className="text-xs text-purple-200">
-                Você derrotou <strong>{outcome.bossName}</strong> em{' '}
-                {outcome.defeatedInDays ?? 1}{' '}
+                Você completou os 50 inimigos e derrotou{' '}
+                <strong>{outcome.bossName}</strong> em {outcome.defeatedInDays ?? 1}{' '}
                 {(outcome.defeatedInDays ?? 1) === 1 ? 'dia' : 'dias'}!
               </p>
             </div>
@@ -98,6 +98,13 @@ export const BossOutcomeModal: React.FC<BossOutcomeModalProps> = ({
               </div>
             </div>
 
+            {outcome.nextBossLabel && (
+              <div className="rounded-xl border border-[#438DFF]/50 bg-[#0D1E38]/90 px-3.5 py-2.5 text-xs font-bold text-[#82B6FF]">
+                📅 Próxima campanha:{' '}
+                <span className="text-white">{outcome.nextBossLabel}</span>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={onClose}
@@ -111,31 +118,54 @@ export const BossOutcomeModal: React.FC<BossOutcomeModalProps> = ({
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-300">
                 <Skull className="w-4 h-4" />
-                <span>Fim da Semana</span>
+                <span>Fim do Prazo · Domingo 23:59</span>
               </div>
               <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
                 💀 O BOSS ESCAPOU!
               </h2>
-              <p className="text-sm font-semibold text-rose-200 font-mono-num">
-                Você tirou {outcome.damagePct ?? 0}%, faltaram {outcome.remainingHp ?? 0} HP
+              <p className="text-sm font-bold text-rose-200">
+                {outcome.escapeBanner ||
+                  'Você não matou o Boss a tempo! Ele escapou. -100 HP / -200 moedas'}
+              </p>
+              <p className="text-xs text-rose-200/80 font-mono-num">
+                Campanha encerrada em {outcome.defeatedEnemiesCount ?? 0}/50 inimigos
               </p>
             </div>
 
-            <div className="rounded-2xl border border-rose-500/40 bg-rose-500/15 p-4 space-y-1">
-              <div className="font-mono-num text-lg font-extrabold text-rose-300">
-                {outcome.xpDelta} XP
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-2 py-2.5">
+                <div className="font-mono-num text-sm font-extrabold text-rose-300">
+                  -{outcome.hpLost ?? 100} HP
+                </div>
+                <div className="text-[10px] text-rose-200/80 mt-0.5">Vida</div>
               </div>
-              <p className="text-xs text-rose-200/90">
-                Na próxima semana o Boss volta com +100 HP de fúria.
-              </p>
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-2 py-2.5">
+                <div className="font-mono-num text-sm font-extrabold text-amber-300">
+                  -{outcome.coinsLost ?? 200}
+                </div>
+                <div className="text-[10px] text-amber-200/80 mt-0.5">Moedas</div>
+              </div>
+              <div className="rounded-xl border border-slate-400/35 bg-black/30 px-2 py-2.5">
+                <div className="font-mono-num text-sm font-extrabold text-slate-200">
+                  0 dias
+                </div>
+                <div className="text-[10px] text-slate-300/80 mt-0.5">Streak</div>
+              </div>
             </div>
+
+            {outcome.nextBossLabel && (
+              <div className="rounded-xl border border-[#438DFF]/50 bg-[#0D1E38]/90 px-3.5 py-2.5 text-xs font-bold text-[#82B6FF]">
+                ⚔️ Novo Boss já começou hoje:{' '}
+                <span className="text-white">{outcome.nextBossLabel}</span>
+              </div>
+            )}
 
             <button
               type="button"
               onClick={onClose}
               className="w-full min-h-[46px] rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-bold text-white transition-colors"
             >
-              Voltar mais forte
+              Enfrentar Novo Boss →
             </button>
           </>
         )}
