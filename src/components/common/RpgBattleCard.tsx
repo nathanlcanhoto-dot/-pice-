@@ -1,22 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ShieldAlert, Sword, X } from 'lucide-react';
+import { Lock, ShieldAlert } from 'lucide-react';
 import {
   ApiceUserData,
-  AttributeKey,
+  AtletaSkillId,
   BossHitAnimationData,
   CharacterClass,
   NavTab,
   RpgAttackBreakdown,
+  RpgBattleItemId,
   RpgCampaignEnemyView,
   RpgEnemyTurnHit,
   RpgTargetId,
   UserProfile,
 } from '../../types/apice';
 import {
+  ATLETA_SKILLS,
   CAMPAIGN_TOTAL_ENEMIES,
+  MAX_RPG_PP,
   createWeeklyBoss,
   evaluateWeeklyBoss,
+  getAtletaSkillById,
   getClassStandardAttackName,
   getGuildClassesForUser,
   getPlayerMaxHp,
@@ -24,13 +28,10 @@ import {
   hasCompleteGuildClasses,
 } from '../../utils/bossEngine';
 import { computeAttributes, getClassLevelInfo } from '../../utils/rpg';
-import { getEquippedSkins } from '../../data/titlesAndSkins';
-import { useAppSettings } from '../../utils/appSettings';
-import { playBossClickGrowl } from '../../utils/feedbackEffects';
+import { playBossAttackHit } from '../../utils/feedbackEffects';
 import {
   BattlefieldPixelScene,
   ClassAttackEffectOverlay,
-  getBiomeForRound,
   PixelBossSprite,
   PixelHeroSprite,
   PixelMinionSprite,
@@ -43,17 +44,28 @@ interface RpgBattleCardProps {
   onExecuteAttack: (
     taskId: string,
     target: RpgTargetId,
-    date?: string
+    date?: string,
+    skillId?: AtletaSkillId
   ) => boolean;
+  onRetryBattle?: () => void;
   onResolveOpeningEnemyTurn?: (date?: string) => RpgEnemyTurnHit[];
-  onUsePotion?: (potionId: 'potion-hp' | 'potion-atk' | 'potion-revive') => void;
+  onUsePotion?: (itemId: RpgBattleItemId) => void;
   onOpenShop?: () => void;
   onNavigate: (tab: NavTab) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onDismissLastAttack?: () => void;
+  onOpenCharacterModal?: () => void;
 }
 
 type RoundTransitionPhase = 'idle' | 'run-out' | 'wipe' | 'run-in';
+
+interface PreTurnSnapshot {
+  playerHp: number;
+  enemies: RpgCampaignEnemyView[];
+  bossRemainingHp: number;
+  isFinalBoss: boolean;
+  waveIndex: number;
+}
 
 function slotToTargetId(slotIdx: number): RpgTargetId {
   if (slotIdx === 1) return 'minion2';
@@ -61,48 +73,24 @@ function slotToTargetId(slotIdx: number): RpgTargetId {
   return 'minion1';
 }
 
-function inferActionClass(action: {
-  taskId: string;
-  category: AttributeKey;
-  characterClass?: CharacterClass;
-}): CharacterClass {
-  if (
-    action.characterClass &&
-    (['Atleta', 'Empreendedor', 'Estudioso', 'Disciplinado'] as string[]).includes(
-      action.characterClass
-    )
-  ) {
-    return action.characterClass;
-  }
-  const idLower = (action.taskId || '').toLowerCase();
-  if (idLower.includes('atleta')) return 'Atleta';
-  if (idLower.includes('empreendedor')) return 'Empreendedor';
-  if (idLower.includes('estudioso')) return 'Estudioso';
-  if (idLower.includes('disciplinado')) return 'Disciplinado';
-  if (action.category === 'Força') return 'Atleta';
-  if (action.category === 'Finanças') return 'Empreendedor';
-  if (action.category === 'Conhecimento') return 'Estudioso';
-  return 'Disciplinado';
-}
+const HERO_ATTACK_MS = 780;
+const IMPACT_DELAY_MS = 230;
+const ENEMY_STEP_MS = 580;
+const ENEMY_IMPACT_DELAY_MS = 210;
+const ENEMY_RETURN_MS = 500;
 
 export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
   user,
   todayISO,
   bossHit = null,
   onExecuteAttack,
+  onRetryBattle,
   onUsePotion,
-  onOpenShop,
-  onNavigate,
-  onDismissLastAttack,
+  onOpenCharacterModal,
 }) => {
-  const { settings } = useAppSettings();
-
-  const attrs = useMemo(() => computeAttributes(user), [user]);
   const activeClass = user.profile.characterClass;
-  const activeSkillName = getClassStandardAttackName(activeClass);
-  const activeClassLevel = getClassLevelInfo(
-    user.classXp?.[activeClass] ?? 0
-  ).level;
+  const attrs = useMemo(() => computeAttributes(user, activeClass), [user, activeClass]);
+  const activeClassLevel = getClassLevelInfo(user.classXp?.[activeClass] ?? 0).level;
 
   const boss =
     user.weeklyBoss ??
@@ -114,6 +102,20 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
       attrs.Produtividade
     );
 
+  // Cenário e ataques pertencem à classe exigida pela fase atual
+  const stageRequiredClass: CharacterClass =
+    boss.mainClass && boss.mainClass !== 'Todas' ? boss.mainClass : activeClass;
+  const stageSkillName = getClassStandardAttackName(stageRequiredClass);
+  const stageClassLevel = getClassLevelInfo(
+    user.classXp?.[stageRequiredClass] ?? 0
+  ).level;
+
+  const currentPp =
+    user.rpgPpDate === todayISO
+      ? Math.max(0, Math.min(MAX_RPG_PP, user.rpgPp ?? 0))
+      : 0;
+  const ppBarPct = Math.round((currentPp / MAX_RPG_PP) * 100);
+
   const maxPlayerHp = getPlayerMaxHp(activeClassLevel, attrs.Saúde);
   const actualPlayerHp = Math.min(
     maxPlayerHp,
@@ -121,37 +123,26 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
   );
 
   const evalData = evaluateWeeklyBoss(boss, todayISO);
-  const bossHpPct =
-    evalData.maxHp > 0
-      ? Math.max(0, Math.min(100, (evalData.remainingHp / evalData.maxHp) * 100))
-      : 0;
 
   const defeatedCount = Math.max(
     0,
     Math.min(CAMPAIGN_TOTAL_ENEMIES, boss.campaignDefeatedCount ?? 0)
   );
   const isFinalBossPhase = defeatedCount >= CAMPAIGN_TOTAL_ENEMIES;
-  const currentWaveIndex =
-    boss.campaignWaveIndex ?? Math.floor(defeatedCount / 3);
+  const currentWaveIndex = boss.campaignWaveIndex ?? Math.floor(defeatedCount / 3);
   const visibleWave = useMemo(
     () => getVisibleQueueEnemies(boss, activeClassLevel),
     [boss, activeClassLevel]
   );
 
-  // Actions strictly locked to the mission class
-  const actionQueue = useMemo(
-    () =>
-      (user.rpgActionQueue ?? []).filter(
-        (q) => inferActionClass(q) === activeClass
-      ),
-    [user.rpgActionQueue, activeClass]
-  );
-  const actionsCount = Math.min(5, actionQueue.length);
-
-  const equippedSkins = getEquippedSkins(user);
   const guildClasses = getGuildClassesForUser(user);
   const hasFullGuild = hasCompleteGuildClasses(user);
-  const inv = user.rpgInventory ?? { hpPotions: 0, atkPotions: 0, revives: 0 };
+  const inv = {
+    bandagens: user.rpgInventory?.bandagens ?? 0,
+    bebidasEsportivas: user.rpgInventory?.bebidasEsportivas ?? 0,
+    marmitasFitness: user.rpgInventory?.marmitasFitness ?? 0,
+    segundosFolegos: user.rpgInventory?.segundosFolegos ?? 0,
+  };
 
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [battleHintMessage, setBattleHintMessage] = useState<string | null>(null);
@@ -160,32 +151,45 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
     isImmune: boolean;
     target: RpgTargetId;
     skillName: string;
+    skillId?: AtletaSkillId | null;
+    amount: number;
+    isCrit: boolean;
+    hasLanded: boolean;
+    isCounterattack: boolean;
   } | null>(null);
+  const [impactedTarget, setImpactedTarget] = useState<RpgTargetId | null>(null);
   const [isResolvingTurn, setIsResolvingTurn] = useState(false);
   const [attackingEnemyTarget, setAttackingEnemyTarget] =
     useState<RpgTargetId | null>(null);
+  const [enemyAttackerNotice, setEnemyAttackerNotice] = useState<{
+    name: string;
+    isFirstStrike: boolean;
+  } | null>(null);
   const [heroHitDisplay, setHeroHitDisplay] = useState<{
     id: string;
     attackerName: string;
+    damage: number;
   } | null>(null);
-  const [displayedHpOverride, setDisplayedHpOverride] = useState<number | null>(
+  const [reviveBannerMessage, setReviveBannerMessage] = useState<string | null>(null);
+  const [displayedHpOverride, setDisplayedHpOverride] = useState<number | null>(null);
+  const [displayedBossHpOverride, setDisplayedBossHpOverride] = useState<number | null>(
     null
   );
 
-  const [bossClickStamp, setBossClickStamp] = useState(0);
   const lastSeenHitIdRef = useRef<string | null>(null);
   const turnTimersRef = useRef<number[]>([]);
-
-  // Round transition & dynamic biome state (ONLY changes when all 3 minions die after an attack)
-  const [displayedWave, setDisplayedWave] = useState<{
-    waveIndex: number;
+  const preTurnSnapshotRef = useRef<PreTurnSnapshot | null>(null);
+  const isResolvingTurnRef = useRef(false);
+  const pendingWaveAdvanceRef = useRef<{
+    enemies: RpgCampaignEnemyView[];
     isFinalBoss: boolean;
-  }>({
-    waveIndex: currentWaveIndex,
-    isFinalBoss: isFinalBossPhase,
-  });
+  } | null>(null);
+
   const [transitionPhase, setTransitionPhase] =
     useState<RoundTransitionPhase>('idle');
+  const [displayedFinalBoss, setDisplayedFinalBoss] = useState(isFinalBossPhase);
+  const [displayedWaveSnapshot, setDisplayedWaveSnapshot] =
+    useState<RpgCampaignEnemyView[]>(visibleWave);
   const prevWaveRef = useRef<{
     bossId: string;
     waveIndex: number;
@@ -197,14 +201,19 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
   });
   const transitionTimersRef = useRef<number[]>([]);
 
-  const animEnabled = settings.bossAnimationsEnabled;
-
   const displayedPlayerHp =
     displayedHpOverride !== null ? displayedHpOverride : actualPlayerHp;
   const playerHpPct = Math.max(
     0,
     Math.min(100, Math.round((displayedPlayerHp / maxPlayerHp) * 100))
   );
+
+  const displayedBossRemainingHp =
+    displayedBossHpOverride !== null ? displayedBossHpOverride : evalData.remainingHp;
+  const bossHpPct =
+    evalData.maxHp > 0
+      ? Math.max(0, Math.min(100, (displayedBossRemainingHp / evalData.maxHp) * 100))
+      : 0;
 
   const clearTurnTimers = () => {
     for (const id of turnTimersRef.current) {
@@ -213,74 +222,84 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
     turnTimersRef.current = [];
   };
 
+  const clearTransitionTimers = () => {
+    for (const id of transitionTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    transitionTimersRef.current = [];
+  };
+
   useEffect(() => {
     return () => {
       clearTurnTimers();
+      clearTransitionTimers();
     };
   }, []);
 
-  // Keep selected minion synced to a living minion (defaults to first living minion)
+  // Mantém a onda visível sincronizada somente quando NÃO há turno animando ou transição
+  useEffect(() => {
+    if (!isResolvingTurn && transitionPhase === 'idle') {
+      setDisplayedWaveSnapshot(visibleWave);
+      setDisplayedFinalBoss(isFinalBossPhase);
+    }
+  }, [visibleWave, isFinalBossPhase, isResolvingTurn, transitionPhase]);
+
+  const startWaveTransition = (
+    nextWave: RpgCampaignEnemyView[],
+    nextIsFinalBoss: boolean
+  ) => {
+    clearTransitionTimers();
+    setSelectedSlot(null);
+    setTransitionPhase('run-out');
+
+    const tWipe = window.setTimeout(() => {
+      setTransitionPhase('wipe');
+      setDisplayedWaveSnapshot(nextWave);
+      setDisplayedFinalBoss(nextIsFinalBoss);
+      setDisplayedBossHpOverride(null);
+    }, 230);
+
+    const tRunIn = window.setTimeout(() => {
+      setTransitionPhase('run-in');
+      setDisplayedHpOverride(null);
+    }, 430);
+
+    const tEnd = window.setTimeout(() => {
+      setTransitionPhase('idle');
+      isResolvingTurnRef.current = false;
+      setIsResolvingTurn(false);
+    }, 710);
+
+    transitionTimersRef.current = [tWipe, tRunIn, tEnd];
+  };
+
+  const activeWaveList =
+    isResolvingTurn || transitionPhase !== 'idle'
+      ? displayedWaveSnapshot
+      : visibleWave;
+  const activeIsFinalBoss =
+    isResolvingTurn || transitionPhase !== 'idle'
+      ? displayedFinalBoss
+      : isFinalBossPhase;
+
   const effectiveSelectedSlot = useMemo(() => {
-    if (visibleWave.length === 0) return 0;
+    if (activeWaveList.length === 0) return 0;
     if (
       selectedSlot !== null &&
-      visibleWave[selectedSlot] &&
-      visibleWave[selectedSlot].hp > 0
+      activeWaveList[selectedSlot] &&
+      activeWaveList[selectedSlot].hp > 0
     ) {
       return selectedSlot;
     }
-    const firstAlive = visibleWave.findIndex((e) => e.hp > 0);
+    const firstAlive = activeWaveList.findIndex((e) => e.hp > 0);
     return firstAlive >= 0 ? firstAlive : 0;
-  }, [selectedSlot, visibleWave]);
+  }, [selectedSlot, activeWaveList]);
 
-  const scheduleEnemySequence = (
-    hits: RpgEnemyTurnHit[],
-    startDelayMs: number,
-    startingHp: number,
-    seqKey: string,
-    unlockAtEnd: boolean
-  ) => {
-    let runningHp = startingHp;
-    const stepMs = 380;
-
-    hits.forEach((hit, idx) => {
-      const hitStart = startDelayMs + idx * stepMs;
-      const tHit = window.setTimeout(() => {
-        runningHp = Math.max(0, runningHp - hit.damage);
-        setAttackingEnemyTarget(hit.targetId);
-        setHeroHitDisplay({
-          id: `${seqKey}-e-${idx}`,
-          attackerName: hit.targetName,
-        });
-        setDisplayedHpOverride(runningHp);
-      }, hitStart);
-
-      const tRelease = window.setTimeout(() => {
-        setAttackingEnemyTarget((curr) => (curr === hit.targetId ? null : curr));
-      }, hitStart + 260);
-
-      turnTimersRef.current.push(tHit, tRelease);
-    });
-
-    const totalEnd = startDelayMs + hits.length * stepMs + 180;
-    const tEndSeq = window.setTimeout(() => {
-      setHeroHitDisplay(null);
-      setAttackingEnemyTarget(null);
-      if (unlockAtEnd) {
-        setDisplayedHpOverride(null);
-        setIsResolvingTurn(false);
-      }
-    }, totalEnd);
-    turnTimersRef.current.push(tEndSeq);
-    return totalEnd;
-  };
-
-  // ONLY animate when a fresh bossHit is triggered right now by clicking ATACAR
-  // (Stale bossHit from before switching tabs is ignored so tab switches never replay turns)
   useEffect(() => {
     if (!bossHit || lastSeenHitIdRef.current === bossHit.id) return;
-    if (Date.now() - bossHit.timestamp > 1200) {
+    if (Date.now() - bossHit.timestamp > 2500) {
       lastSeenHitIdRef.current = bossHit.id;
+      preTurnSnapshotRef.current = null;
       return;
     }
     lastSeenHitIdRef.current = bossHit.id;
@@ -294,111 +313,282 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
       (isFinalBossPhase ? 'boss' : slotToTargetId(effectiveSelectedSlot));
     const isImmune = Boolean(bossHit.isImmune);
     const skillName =
-      bossHit.classSkillName || attackData?.classSkillName || activeSkillName;
+      bossHit.classSkillName ?? attackData?.classSkillName ?? stageSkillName;
+    const hitSkillId = bossHit.skillId ?? attackData?.skillId ?? null;
 
     clearTurnTimers();
+    setImpactedTarget(null);
+    setReviveBannerMessage(null);
+    setEnemyAttackerNotice(null);
+    setHeroHitDisplay(null);
+    setAttackingEnemyTarget(null);
 
     if (isImmune) {
+      preTurnSnapshotRef.current = null;
+      isResolvingTurnRef.current = false;
+      setIsResolvingTurn(false);
       setAnimatingHit({
         id: bossHit.id,
         isImmune: true,
         target: hitTarget,
         skillName,
+        skillId: hitSkillId,
+        amount: 0,
+        isCrit: false,
+        hasLanded: true,
+        isCounterattack: false,
       });
       const tClear = window.setTimeout(() => {
         setAnimatingHit((curr) => (curr?.id === bossHit.id ? null : curr));
-      }, 850);
+      }, 650);
       turnTimersRef.current.push(tClear);
       return;
     }
 
-    if (!animEnabled) {
-      setAnimatingHit(null);
-      setIsResolvingTurn(false);
-      setDisplayedHpOverride(null);
-      return;
-    }
+    const snap = preTurnSnapshotRef.current;
+    preTurnSnapshotRef.current = null;
 
     const firstHits = attackData?.enemyFirstHits ?? [];
     const afterHits = attackData?.enemyTurnHits ?? [];
     const almaHeal = attackData?.almaHealAmount ?? 0;
+    const revived = Boolean(attackData?.revivedBySegundoFolego);
+    const revivedDuringFirst = Boolean(attackData?.revivedDuringEnemyFirst);
+
     const totalEnemyDmg =
       firstHits.reduce((s, h) => s + h.damage, 0) +
       afterHits.reduce((s, h) => s + h.damage, 0);
-    const hpBeforeTurn = Math.min(
-      maxPlayerHp,
-      Math.max(0, actualPlayerHp - almaHeal + totalEnemyDmg)
-    );
 
+    const hpBeforeTurn = snap
+      ? snap.playerHp
+      : revived
+      ? maxPlayerHp
+      : Math.min(
+          maxPlayerHp,
+          Math.max(0, actualPlayerHp - almaHeal + totalEnemyDmg)
+        );
+
+    const enemiesBeforeTurn = snap
+      ? snap.enemies
+      : visibleWave.map((e, idx) =>
+          slotToTargetId(idx) === hitTarget && bossHit.amount > 0
+            ? { ...e, hp: Math.min(e.maxHp, e.hp + bossHit.amount) }
+            : e
+        );
+    const bossHpBeforeTurn = snap
+      ? snap.bossRemainingHp
+      : hitTarget === 'boss'
+      ? Math.min(evalData.maxHp, evalData.remainingHp + bossHit.amount)
+      : evalData.remainingHp;
+
+    isResolvingTurnRef.current = true;
     setIsResolvingTurn(true);
+    setDisplayedHpOverride(hpBeforeTurn);
+    setDisplayedWaveSnapshot(enemiesBeforeTurn);
+    setDisplayedBossHpOverride(bossHpBeforeTurn);
+    if (snap) {
+      setDisplayedFinalBoss(snap.isFinalBoss);
+    }
 
-    if (firstHits.length > 0) {
-      // Speed order: Enemies attack FIRST -> then Hero attacks
-      setDisplayedHpOverride(hpBeforeTurn);
-      const enemiesEndMs = scheduleEnemySequence(
-        firstHits,
-        60,
-        hpBeforeTurn,
-        bossHit.id,
-        bossHit.amount <= 0
+    const finishTurnOrTransition = () => {
+      setHeroHitDisplay(null);
+      setAttackingEnemyTarget(null);
+      setEnemyAttackerNotice(null);
+      setReviveBannerMessage(null);
+      setImpactedTarget(null);
+      setAnimatingHit(null);
+
+      const pendingAdvance = pendingWaveAdvanceRef.current;
+      if (pendingAdvance) {
+        pendingWaveAdvanceRef.current = null;
+        startWaveTransition(pendingAdvance.enemies, pendingAdvance.isFinalBoss);
+        return;
+      }
+
+      setDisplayedHpOverride(null);
+      setDisplayedBossHpOverride(null);
+      isResolvingTurnRef.current = false;
+      setIsResolvingTurn(false);
+    };
+
+    const scheduleEnemySequence = (
+      hits: RpgEnemyTurnHit[],
+      startDelayMs: number,
+      startingHp: number,
+      seqKey: string,
+      isFirstStrike: boolean,
+      triggerReviveAtEnd: boolean,
+      finalizeAtEnd: boolean
+    ): number => {
+      let runningHp = startingHp;
+
+      hits.forEach((hit, idx) => {
+        const hitStart = startDelayMs + idx * ENEMY_STEP_MS;
+
+        // 1) Primeiro o inimigo avança na animação (SEM aplicar dano ainda)
+        const tLunge = window.setTimeout(() => {
+          setHeroHitDisplay(null);
+          setAttackingEnemyTarget(hit.targetId);
+          setEnemyAttackerNotice({ name: hit.targetName, isFirstStrike });
+        }, hitStart);
+
+        // 2) No momento exato do impacto no Nathan, aplica o dano + tremor + flash
+        const tHeroImpact = window.setTimeout(() => {
+          runningHp = Math.max(0, runningHp - hit.damage);
+          setDisplayedHpOverride(runningHp);
+          setEnemyAttackerNotice(null);
+          setHeroHitDisplay({
+            id: `${seqKey}-e-${idx}`,
+            attackerName: hit.targetName,
+            damage: hit.damage,
+          });
+          playBossAttackHit();
+        }, hitStart + ENEMY_IMPACT_DELAY_MS);
+
+        // 3) Inimigo volta para a base
+        const tReleaseEnemy = window.setTimeout(() => {
+          setAttackingEnemyTarget((curr) => (curr === hit.targetId ? null : curr));
+        }, hitStart + ENEMY_RETURN_MS);
+
+        const tClearHeroHit = window.setTimeout(() => {
+          setHeroHitDisplay((curr) =>
+            curr?.id === `${seqKey}-e-${idx}` ? null : curr
+          );
+        }, hitStart + ENEMY_STEP_MS - 30);
+
+        turnTimersRef.current.push(tLunge, tHeroImpact, tReleaseEnemy, tClearHeroHit);
+      });
+
+      let seqEnd = startDelayMs + hits.length * ENEMY_STEP_MS;
+
+      if (triggerReviveAtEnd) {
+        const tRevive = window.setTimeout(() => {
+          setHeroHitDisplay(null);
+          setAttackingEnemyTarget(null);
+          setEnemyAttackerNotice(null);
+          setDisplayedHpOverride(maxPlayerHp);
+          setReviveBannerMessage('🔥 Segundo Fôlego! Voltou com 100% HP!');
+        }, seqEnd + 40);
+        turnTimersRef.current.push(tRevive);
+        seqEnd += 520;
+      }
+
+      if (finalizeAtEnd) {
+        const tEndSeq = window.setTimeout(finishTurnOrTransition, seqEnd + 40);
+        turnTimersRef.current.push(tEndSeq);
+      }
+
+      return seqEnd;
+    };
+
+    const scheduleHeroSwing = (
+      startOffsetMs: number,
+      isCounterattack: boolean,
+      hasAfterHits: boolean
+    ) => {
+      // 1) Primeiro o Nathan avança e executa o movimento (SEM aplicar dano no alvo ainda)
+      const tHeroStart = window.setTimeout(() => {
+        setReviveBannerMessage(null);
+        setEnemyAttackerNotice(null);
+        setHeroHitDisplay(null);
+        setAttackingEnemyTarget(null);
+        setAnimatingHit({
+          id: bossHit.id,
+          isImmune: false,
+          target: hitTarget,
+          skillName,
+          skillId: hitSkillId,
+          amount: bossHit.amount,
+          isCrit: Boolean(bossHit.isCrit),
+          hasLanded: false,
+          isCounterattack,
+        });
+      }, startOffsetMs);
+
+      // 2) No momento exato em que o golpe conecta no inimigo, aplica o dano + tremor + flash + som
+      const tEnemyImpact = window.setTimeout(() => {
+        setAnimatingHit((curr) =>
+          curr && curr.id === bossHit.id ? { ...curr, hasLanded: true } : curr
+        );
+        setImpactedTarget(hitTarget);
+        playBossAttackHit();
+
+        if (hitTarget === 'boss') {
+          setDisplayedBossHpOverride((prev) =>
+            prev !== null ? Math.max(0, prev - bossHit.amount) : evalData.remainingHp
+          );
+        } else {
+          setDisplayedWaveSnapshot((prev) =>
+            prev.map((e, idx) =>
+              slotToTargetId(idx) === hitTarget
+                ? { ...e, hp: Math.max(0, e.hp - bossHit.amount) }
+                : e
+            )
+          );
+        }
+      }, startOffsetMs + IMPACT_DELAY_MS);
+
+      // 3) Nathan termina de voltar para a base
+      const tClearImpact = window.setTimeout(() => {
+        setImpactedTarget((curr) => (curr === hitTarget ? null : curr));
+      }, startOffsetMs + HERO_ATTACK_MS);
+
+      const tClearHeroSwing = window.setTimeout(() => {
+        setAnimatingHit((curr) => (curr?.id === bossHit.id ? null : curr));
+      }, startOffsetMs + HERO_ATTACK_MS);
+
+      turnTimersRef.current.push(
+        tHeroStart,
+        tEnemyImpact,
+        tClearImpact,
+        tClearHeroSwing
       );
 
-      if (bossHit.amount > 0) {
-        const tHeroStart = window.setTimeout(() => {
-          setAnimatingHit({
-            id: bossHit.id,
-            isImmune: false,
-            target: hitTarget,
-            skillName,
-          });
-        }, enemiesEndMs + 80);
+      if (!hasAfterHits) {
+        const tFinish = window.setTimeout(
+          finishTurnOrTransition,
+          startOffsetMs + HERO_ATTACK_MS + 40
+        );
+        turnTimersRef.current.push(tFinish);
+      }
+    };
 
-        const tFinishAll = window.setTimeout(() => {
-          setAnimatingHit((curr) => (curr?.id === bossHit.id ? null : curr));
-          setDisplayedHpOverride(null);
-          setIsResolvingTurn(false);
-        }, enemiesEndMs + 720);
+    // Caso 1: Inimigos são mais rápidos -> Inimigos atacam PRIMEIRO, depois o jogador ataca
+    if (firstHits.length > 0) {
+      const playerSwingsAfter = bossHit.amount > 0;
+      const enemiesEndMs = scheduleEnemySequence(
+        firstHits,
+        30,
+        hpBeforeTurn,
+        bossHit.id,
+        true,
+        revivedDuringFirst,
+        !playerSwingsAfter
+      );
 
-        turnTimersRef.current.push(tHeroStart, tFinishAll);
+      if (playerSwingsAfter) {
+        scheduleHeroSwing(enemiesEndMs + 70, true, false);
       }
       return;
     }
 
-    // Speed order: Hero attacks FIRST -> then living Enemies counterattack
-    setAnimatingHit({
-      id: bossHit.id,
-      isImmune: false,
-      target: hitTarget,
-      skillName,
-    });
-
-    const tClearHeroSwing = window.setTimeout(() => {
-      setAnimatingHit((curr) => (curr?.id === bossHit.id ? null : curr));
-    }, 640);
-    turnTimersRef.current.push(tClearHeroSwing);
+    // Caso 2: Jogador é mais rápido -> Jogador ataca PRIMEIRO, depois minions sobreviventes atacam
+    scheduleHeroSwing(0, false, afterHits.length > 0);
 
     if (afterHits.length > 0) {
-      setDisplayedHpOverride(hpBeforeTurn);
-      scheduleEnemySequence(afterHits, 560, hpBeforeTurn, bossHit.id, true);
-    } else {
-      const tUnlock = window.setTimeout(() => {
-        setDisplayedHpOverride(null);
-        setIsResolvingTurn(false);
-      }, 640);
-      turnTimersRef.current.push(tUnlock);
+      scheduleEnemySequence(
+        afterHits,
+        HERO_ATTACK_MS + 60,
+        hpBeforeTurn,
+        bossHit.id,
+        false,
+        revived && !revivedDuringFirst,
+        true
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bossHit]);
 
-  // Only trigger scenario transition when the current 3-minion battle wave is cleared
   useEffect(() => {
-    const clearTransitionTimers = () => {
-      for (const id of transitionTimersRef.current) {
-        window.clearTimeout(id);
-      }
-      transitionTimersRef.current = [];
-    };
-
     const prev = prevWaveRef.current;
     const sameBoss = prev.bossId === boss.bossId;
     const advancedWave =
@@ -412,137 +602,151 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
       isFinalBoss: isFinalBossPhase,
     };
 
-    if (!advancedWave || !animEnabled) {
-      clearTransitionTimers();
-      setTransitionPhase('idle');
-      setDisplayedWave({
-        waveIndex: currentWaveIndex,
-        isFinalBoss: isFinalBossPhase,
-      });
+    if (!advancedWave) {
+      if (!isResolvingTurnRef.current) {
+        pendingWaveAdvanceRef.current = null;
+      }
       return;
     }
 
-    clearTransitionTimers();
-    setSelectedSlot(null);
-
-    // Wait briefly so the class attack finishes before hero runs into the next scenario
-    const tRunOut = window.setTimeout(() => {
-      setTransitionPhase('run-out');
-    }, 440);
-
-    const tWipe = window.setTimeout(() => {
-      setTransitionPhase('wipe');
-    }, 780);
-
-    const tSwap = window.setTimeout(() => {
-      setDisplayedWave({
-        waveIndex: currentWaveIndex,
+    // Se o turno ainda está animando, aguarda terminar a animação do golpe final antes de trocar a onda
+    if (isResolvingTurnRef.current) {
+      pendingWaveAdvanceRef.current = {
+        enemies: visibleWave,
         isFinalBoss: isFinalBossPhase,
-      });
-    }, 940);
+      };
+      return;
+    }
 
-    const tRunIn = window.setTimeout(() => {
-      setTransitionPhase('run-in');
-    }, 1100);
-
-    const tEnd = window.setTimeout(() => {
-      setTransitionPhase('idle');
-    }, 1500);
-
-    transitionTimersRef.current = [tRunOut, tWipe, tSwap, tRunIn, tEnd];
-    return clearTransitionTimers;
-  }, [animEnabled, boss.bossId, currentWaveIndex, isFinalBossPhase]);
-
-  const currentBiome = getBiomeForRound(
-    displayedWave.waveIndex,
-    displayedWave.isFinalBoss
-  );
+    startWaveTransition(visibleWave, isFinalBossPhase);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boss.bossId, currentWaveIndex, isFinalBossPhase]);
 
   const isAttacking = Boolean(animatingHit && !animatingHit.isImmune);
   const isHeroHit = Boolean(heroHitDisplay);
   const isTransitioning = transitionPhase !== 'idle';
-  const isRunning = transitionPhase === 'run-out' || transitionPhase === 'run-in';
   const latestAttack: RpgAttackBreakdown | null = user.lastRpgAttack ?? null;
-  const activeSelectedEnemy = visibleWave[effectiveSelectedSlot] ?? null;
 
-  const handlePressAtacar = () => {
-    if (isResolvingTurn || isTransitioning) {
-      return;
-    }
+  // 1 clique = 1 turno completo (primeiro animação de quem é mais rápido, depois aplica dano)
+  const triggerImmediateAttack = (skillId?: AtletaSkillId) => {
+    if (isResolvingTurn || isTransitioning) return;
+
     if (actualPlayerHp <= 0) {
-      setBattleHintMessage(
-        '💀 HP zerado! Use ou compre um Revive na Loja.'
-      );
+      setBattleHintMessage('HP zerado! Use Segundo Fôlego ou reinicie.');
       return;
     }
     if (boss.status === 'defeated') {
       setBattleHintMessage('Boss derrotado!');
       return;
     }
-    if (actionsCount === 0) {
-      setBattleHintMessage(
-        `Sem ataques de ${activeClass} (0/5)! Complete missões de ${activeClass} na Rotina.`
-      );
+
+    const ppCost =
+      stageRequiredClass === 'Atleta' ? getAtletaSkillById(skillId).ppCost : 1;
+    if (currentPp < ppCost) {
+      setBattleHintMessage(`PP insuficiente (precisa de ${ppCost} PP).`);
       return;
     }
+
     setBattleHintMessage(null);
     const activeTarget: RpgTargetId = isFinalBossPhase
       ? 'boss'
       : slotToTargetId(effectiveSelectedSlot);
-    onExecuteAttack(actionQueue[0]?.taskId ?? '', activeTarget, todayISO);
+
+    preTurnSnapshotRef.current = {
+      playerHp: actualPlayerHp,
+      enemies: activeWaveList.map((e) => ({ ...e })),
+      bossRemainingHp: evalData.remainingHp,
+      isFinalBoss: isFinalBossPhase,
+      waveIndex: currentWaveIndex,
+    };
+
+    const executed = onExecuteAttack('', activeTarget, todayISO, skillId);
+    if (!executed) {
+      preTurnSnapshotRef.current = null;
+    }
   };
+
+  const animatingSkillId = animatingHit?.skillId ?? null;
+
+  const heroTurnKey = isAttacking
+    ? `atk-${animatingHit?.id}`
+    : isHeroHit
+    ? `hit-${heroHitDisplay?.id}`
+    : transitionPhase !== 'idle'
+    ? `tr-${transitionPhase}`
+    : 'idle';
 
   const heroMotionAnimate = (() => {
     if (transitionPhase === 'run-out') {
-      return { x: 260, y: [0, -6, 0, -6, 0], opacity: 0.95 };
+      return { x: '220%', y: 0, opacity: 0.9 };
     }
     if (transitionPhase === 'wipe') {
-      return { x: -180, y: 0, opacity: 0 };
+      return { x: '-160%', y: 0, opacity: 0 };
     }
     if (transitionPhase === 'run-in') {
-      return { x: [-170, 0], y: [0, -5, 0, -3, 0], opacity: 1 };
+      return { x: ['-150%', '0%'], y: 0, opacity: 1 };
     }
-    if (isHeroHit && animEnabled) {
-      return { x: [0, -6, 5, -4, 0], y: 0, opacity: [1, 0.72, 1] };
+    if (isHeroHit) {
+      return {
+        x: ['0%', '-18%', '14%', '-12%', '8%', '-4%', '0%'],
+        y: [0, 3, -3, 2, -2, 0, 0],
+        opacity: [1, 0.35, 1, 0.35, 1, 1, 1],
+      };
     }
-    if (isAttacking && animEnabled) {
-      const dashDist =
-        activeClass === 'Estudioso' || activeClass === 'Empreendedor' ? 32 : 76;
-      return { x: [0, dashDist, dashDist * 0.7, 0], y: [0, -6, 0], opacity: 1 };
+    if (isAttacking) {
+      if (animatingSkillId === 'sprint') {
+        return {
+          x: ['0%', '205%', '205%', '0%'],
+          y: [0, 4, 2, 0],
+          opacity: 1,
+        };
+      }
+      if (animatingSkillId === 'joelhada_voadora') {
+        return {
+          x: ['0%', '100%', '145%', '0%'],
+          y: [0, -34, 2, 0],
+          opacity: 1,
+        };
+      }
+      if (animatingSkillId === 'martelo_duplo') {
+        return {
+          x: ['0%', '95%', '140%', '0%'],
+          y: [0, -24, 6, 0],
+          opacity: 1,
+        };
+      }
+      return {
+        x: ['0%', '145%', '145%', '0%'],
+        y: [0, -3, -3, 0],
+        opacity: 1,
+      };
     }
-    if (animEnabled) {
-      return { x: 0, y: [0, -3, 0], opacity: 1 };
-    }
-    return { x: 0, y: 0, opacity: 1 };
+    return { x: '0%', y: 0, opacity: 1 };
   })();
 
   const heroMotionTransition = (() => {
-    if (transitionPhase === 'run-out') {
-      return { duration: 0.34, ease: 'easeIn' as const };
-    }
-    if (transitionPhase === 'wipe') {
-      return { duration: 0.05 };
-    }
-    if (transitionPhase === 'run-in') {
-      return { duration: 0.4, ease: 'easeOut' as const };
-    }
-    if (isHeroHit) {
-      return { duration: 0.26, ease: 'easeOut' as const };
-    }
+    if (transitionPhase === 'run-out') return { duration: 0.22 };
+    if (transitionPhase === 'wipe') return { duration: 0.05 };
+    if (transitionPhase === 'run-in') return { duration: 0.26 };
+    if (isHeroHit) return { duration: 0.34, ease: 'easeOut' as const };
     if (isAttacking) {
-      return { duration: 0.46, ease: 'easeOut' as const };
+      return {
+        duration: HERO_ATTACK_MS / 1000,
+        times: [0, 0.28, 0.62, 1],
+        ease: 'easeInOut' as const,
+      };
     }
-    return { duration: 1.9, repeat: Infinity, ease: 'easeInOut' as const };
+    return { duration: 0.1 };
   })();
 
   const enemyContainerAnimate = (() => {
     if (transitionPhase === 'run-out' || transitionPhase === 'wipe') {
-      return { x: 36, opacity: 0, scale: 0.92 };
+      return { x: 28, opacity: 0 };
     }
     if (transitionPhase === 'run-in') {
-      return { x: [48, 0], opacity: [0, 1], scale: 1 };
+      return { x: [36, 0], opacity: [0, 1] };
     }
-    return { x: 0, opacity: 1, scale: 1 };
+    return { x: 0, opacity: 1 };
   })();
 
   const renderMinionSlot = (enemy: RpgCampaignEnemyView, slotIdx: number) => {
@@ -553,10 +757,20 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
       enemy.maxHp > 0
         ? Math.max(0, Math.min(100, Math.round((enemy.hp / enemy.maxHp) * 100)))
         : 0;
-    const isHitHere =
-      animatingHit?.target === targetId && Boolean(animatingHit);
-    const isThisEnemyAttacking =
-      isAlive && attackingEnemyTarget === targetId && animEnabled;
+    const isImpacted =
+      impactedTarget === targetId && Boolean(animatingHit && !animatingHit.isImmune);
+    const showFloatingDmgHere =
+      animatingHit?.target === targetId &&
+      Boolean(animatingHit?.hasLanded) &&
+      !animatingHit?.isImmune &&
+      (animatingHit?.amount ?? 0) > 0;
+    const isThisEnemyAttacking = isAlive && attackingEnemyTarget === targetId;
+
+    const enemyMotionKey = isThisEnemyAttacking
+      ? `atk-${targetId}-${heroHitDisplay?.id ?? 'lunge'}`
+      : isImpacted
+      ? `dmg-${targetId}-${animatingHit?.id}`
+      : `idle-${targetId}`;
 
     return (
       <button
@@ -568,79 +782,98 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
           setBattleHintMessage(null);
           setSelectedSlot(slotIdx);
         }}
-        className={`relative flex flex-col items-center px-1 py-0.5 rounded-lg transition-all focus:outline-none ${
+        className={`relative flex flex-col items-center px-1.5 py-0.5 rounded-lg transition-colors focus:outline-none ${
           !isAlive
-            ? 'opacity-35 grayscale cursor-default'
+            ? 'grayscale brightness-75 cursor-default'
             : isThisEnemyAttacking
-            ? 'ring-2 ring-red-400 bg-red-500/20 shadow-[0_0_12px_rgba(248,113,113,0.65)]'
+            ? 'ring-2 ring-red-500 bg-red-500/15'
             : isSelected
-            ? 'ring-2 ring-[#FFE135] bg-[#FFE135]/15 shadow-[0_0_12px_rgba(250,204,21,0.55)] cursor-pointer'
-            : 'opacity-90 hover:opacity-100 hover:bg-white/5 cursor-pointer'
+            ? 'ring-2 ring-amber-400 bg-amber-400/10 cursor-pointer'
+            : 'hover:bg-white/5 cursor-pointer'
         }`}
         title={
           isAlive
-            ? `Selecionar ${enemy.name} (${enemy.hp}/${enemy.maxHp} HP)`
+            ? `${enemy.name} (${enemy.hp}/${enemy.maxHp} HP)`
             : `${enemy.name} derrotado`
         }
       >
-        {/* Target arrow */}
-        {isSelected && !isTransitioning && !isThisEnemyAttacking && (
-          <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 z-20 font-pixel text-[7px] text-[#FFE135] pixel-outline animate-bounce">
-            ▼
-          </span>
-        )}
+        {/* Dano flutuante aparece somente após o golpe acertar */}
+        <AnimatePresence>
+          {showFloatingDmgHere && (
+            <motion.div
+              key={`dmg-${animatingHit?.id}-${targetId}`}
+              initial={{ y: 4, opacity: 0 }}
+              animate={{ y: -16, opacity: [0, 1, 1, 0] }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.56, ease: 'easeOut' }}
+              className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap"
+            >
+              <span
+                className={`text-xs font-black tracking-tight ${
+                  animatingHit?.isCrit ? 'text-yellow-300' : 'text-red-400'
+                }`}
+              >
+                -{animatingHit?.amount}
+                {animatingHit?.isCrit ? '!' : ''}
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {/* Overhead Full Name (NO TRUNCATION) + Smooth HP Bar + Small HP Text */}
-        <div className="flex flex-col items-center mb-0.5 w-[78px] sm:w-[92px]">
+        {/* Nome + Barra HP Flat */}
+        <div className="flex flex-col items-center mb-0.5 w-[70px] sm:w-[82px]">
           <span
-            className={`font-pixel-vt text-[9px] sm:text-[10px] leading-[1.05] text-center whitespace-normal break-words w-full pixel-outline ${
-              isThisEnemyAttacking
-                ? 'text-red-300'
-                : isSelected
-                ? 'text-[#FFE135]'
-                : 'text-white'
+            className={`text-[9px] font-bold leading-tight text-center whitespace-normal break-words w-full ${
+              isSelected ? 'text-amber-300' : 'text-white'
             }`}
           >
             {enemy.name}
           </span>
-          <div className="w-[62px] sm:w-[70px] flex items-center gap-1 mt-0.5">
-            <div className="relative h-[4px] flex-1 rounded-[1px] border border-[#091224] bg-[#101D17] overflow-hidden">
-              <motion.div
-                initial={false}
-                animate={{ width: `${hpPct}%` }}
-                transition={{ duration: 0.65, ease: 'easeOut' }}
-                className="h-full bg-gradient-to-b from-[#65ED82] to-[#1A7A30]"
+          <div className="w-full flex items-center gap-1 mt-0.5">
+            <div className="h-[4px] flex-1 rounded-full bg-[#0D131F] overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${hpPct}%` }}
               />
             </div>
-            <span className="font-pixel-vt text-[9px] leading-none text-white/95 pixel-outline shrink-0">
+            <span className="text-[9px] font-mono-num text-slate-200 leading-none shrink-0">
               {enemy.hp}
             </span>
           </div>
         </div>
 
-        {/* Minion Sprite */}
         <motion.div
+          key={enemyMotionKey}
+          initial={false}
           animate={
             isThisEnemyAttacking
-              ? { x: [0, -18, 0], y: [0, -4, 0] }
-              : isHitHere && !animatingHit?.isImmune && animEnabled
-              ? { x: [0, 6, -6, 4, -2, 0] }
-              : isSelected && animEnabled
-              ? { y: [0, -2, 0] }
-              : { y: 0 }
+              ? {
+                  x: ['0%', '-155%', '-155%', '0%'],
+                  y: [0, -8, -4, 0],
+                  rotate: [0, -6, -4, 0],
+                  opacity: 1,
+                }
+              : isImpacted
+              ? {
+                  x: ['0%', '18%', '-15%', '12%', '-9%', '5%', '0%'],
+                  y: [0, -5, 3, -3, 2, 0, 0],
+                  rotate: [0, 8, -7, 5, -3, 0, 0],
+                  opacity: [1, 0.25, 1, 0.25, 1, 1, 1],
+                }
+              : { x: '0%', y: 0, rotate: 0, opacity: 1 }
           }
           transition={
             isThisEnemyAttacking
-              ? { duration: 0.28 }
-              : isHitHere
-              ? { duration: 0.34 }
-              : { duration: 1.8, repeat: Infinity, ease: 'easeInOut' }
+              ? { duration: 0.5, times: [0, 0.36, 0.66, 1], ease: 'easeInOut' }
+              : isImpacted
+              ? { duration: 0.48, ease: 'easeOut' }
+              : { duration: 0.1 }
           }
         >
           <PixelMinionSprite
             typeIndex={enemy.typeIndex}
             label={enemy.name}
-            isHit={Boolean(isHitHere && !animatingHit?.isImmune)}
+            isHit={isImpacted}
             defeated={!isAlive}
           />
         </motion.div>
@@ -648,79 +881,180 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
     );
   };
 
-  const hasAnyPotionsOrBuff =
-    inv.hpPotions > 0 ||
-    inv.atkPotions > 0 ||
-    inv.revives > 0 ||
-    Boolean(user.rpgAtkBuffActive) ||
+  // LOG DE BATALHA EM 1 LINHA COM PP JUNTO (SEM BOTÃO, SEM LINK, SEM SETA)
+  const battleLogDisplay = (() => {
+    const ppLabel = `PP ${currentPp}/${MAX_RPG_PP}`;
+
+    if (reviveBannerMessage) {
+      return {
+        text: `${ppLabel} • ${reviveBannerMessage}`,
+        color: 'text-amber-300',
+      };
+    }
+    if (enemyAttackerNotice) {
+      return {
+        text: `${ppLabel} • ${enemyAttackerNotice.name} ${
+          enemyAttackerNotice.isFirstStrike ? 'é mais rápido e ataca!' : 'contra-ataca!'
+        }`,
+        color: 'text-orange-300',
+      };
+    }
+    if (heroHitDisplay) {
+      return {
+        text: `${ppLabel} • ${heroHitDisplay.attackerName} causou ${heroHitDisplay.damage} de dano!`,
+        color: 'text-red-300',
+      };
+    }
+    if (isAttacking && animatingHit) {
+      if (!animatingHit.hasLanded) {
+        return {
+          text: `${ppLabel} • ${user.profile.name} ${
+            animatingHit.isCounterattack ? 'contra-ataca com' : 'usa'
+          } ${animatingHit.skillName}!`,
+          color: 'text-sky-300',
+        };
+      }
+      return {
+        text: `${ppLabel} • ${animatingHit.skillName} causou ${animatingHit.amount} de dano${
+          animatingHit.isCrit ? ' (Crítico)' : ''
+        }!`,
+        color: 'text-amber-300',
+      };
+    }
+    if (battleHintMessage) {
+      return {
+        text: `${ppLabel} • ${battleHintMessage}`,
+        color: 'text-amber-300',
+      };
+    }
+    if (actualPlayerHp <= 0) {
+      return {
+        text: `${ppLabel} • HP zerado! ${
+          !boss.segundoFolegoUsedInBattle && inv.segundosFolegos > 0
+            ? 'Use Segundo Fôlego abaixo.'
+            : 'Reinicie a onda para continuar.'
+        }`,
+        color: 'text-red-400',
+      };
+    }
+    if (user.lastBossEscapeMessage) {
+      return {
+        text: `${ppLabel} • ${user.lastBossEscapeMessage}`,
+        color: 'text-red-400',
+      };
+    }
+    if (latestAttack?.immune) {
+      return {
+        text: `${ppLabel} • Imune! Troque para ${boss.mainClass}.`,
+        color: 'text-red-400',
+      };
+    }
+    if (boss.status === 'defeated') {
+      return {
+        text: `${ppLabel} • Boss derrotado!`,
+        color: 'text-emerald-300',
+      };
+    }
+    if (latestAttack && !latestAttack.immune && latestAttack.damage > 0) {
+      return {
+        text: `${ppLabel} • ${latestAttack.classSkillName ?? stageSkillName} causou ${
+          latestAttack.damage
+        } de dano!`,
+        color: 'text-emerald-300',
+      };
+    }
+    return {
+      text: ppLabel,
+      color: 'text-slate-200',
+    };
+  })();
+
+  const marmitaUsed = Boolean(boss.marmitaUsedInBattle);
+  const segundoFolegoUsed = Boolean(boss.segundoFolegoUsedInBattle);
+  const canUseManualSegundoFolego =
+    actualPlayerHp <= 0 && inv.segundosFolegos > 0 && !segundoFolegoUsed;
+  const needsWaveRetry = actualPlayerHp <= 0 && !canUseManualSegundoFolego;
+
+  const hasAnyBattleItems =
+    inv.bandagens > 0 ||
+    inv.bebidasEsportivas > 0 ||
+    inv.marmitasFitness > 0 ||
+    inv.segundosFolegos > 0 ||
     actualPlayerHp <= 0;
 
   return (
-    <section
-      className={`relative overflow-hidden rounded-2xl border transition-all p-2.5 sm:p-3.5 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_28px_rgba(6,16,34,0.6)] ${
-        equippedSkins.aura.cardAuraClass ||
-        'border-[#438DFF]/55 bg-gradient-to-br from-[#0A1628] via-[#0D1E38] to-[#081426]'
-      }`}
-    >
-      {/* 16:9 HORIZONTAL PIXEL BATTLEFIELD (CLEAN TOP — NO TEXT ON TOP, NO FLOATING DAMAGE) */}
+    <section className="rounded-2xl border border-[#1E2B42] bg-[#0B1424] p-2.5 sm:p-3 space-y-2">
+      {/* ARENA 2D FLAT LEVE (CENÁRIO POR CLASSE) */}
       <BattlefieldPixelScene
-        biome={currentBiome}
-        className="w-full h-[188px] sm:h-[214px]"
+        characterClass={stageRequiredClass}
+        className="w-full h-[170px] sm:h-[190px]"
       >
-        {/* Class-specific Standard Attack Visual Effect Overlay */}
-        {isAttacking && animEnabled && animatingHit && (
+        {isAttacking && animatingHit && (
           <ClassAttackEffectOverlay
             attackId={animatingHit.id}
-            characterClass={activeClass}
+            characterClass={stageRequiredClass}
             targetId={animatingHit.target}
+            skillName={animatingHit.skillName}
+            skillId={animatingSkillId}
           />
         )}
 
-        {/* Fast RPG Curtain Wipe Overlay between 3-Minion Waves */}
-        <AnimatePresence>
-          {transitionPhase === 'wipe' && (
-            <motion.div
-              key={`wipe-${currentWaveIndex}`}
-              initial={{ x: '-105%' }}
-              animate={{ x: ['-105%', '0%', '105%'] }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.36, ease: 'easeInOut' }}
-              className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-gradient-to-r from-[#071120] via-[#1E3A8A] to-[#071120] border-x-2 border-[#93C5FD]"
-            >
-              <span className="font-pixel text-[10px] sm:text-xs text-[#FFE135] pixel-outline-thick tracking-widest uppercase">
-                {isFinalBossPhase ? 'BOSS FINAL!' : 'NOVO CENÁRIO!'}
-              </span>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {transitionPhase === 'wipe' && (
+          <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-[#090D16]/90">
+            <span className="text-xs font-bold tracking-wider uppercase text-amber-300">
+              {isFinalBossPhase ? 'Boss Final!' : 'Próxima Onda!'}
+            </span>
+          </div>
+        )}
 
-        <div className="h-full w-full px-2 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-1.5 min-h-0">
-          {/* LEFT SIDE: HERO WITH THIN OVERHEAD HP BAR ALIGNED ABOVE SPRITE */}
-          <div className="relative flex flex-col items-center justify-center pl-0.5 sm:pl-3 shrink-0">
-            <div className="flex flex-col items-center mb-0.5 w-[74px] sm:w-[88px]">
-              <div className="font-pixel text-[7px] sm:text-[8px] text-white pixel-outline tracking-wide truncate max-w-full">
-                {user.profile.name.toUpperCase()}
-              </div>
+        <div className="h-full w-full px-3 py-2 flex items-center justify-between gap-2">
+          {/* LADO ESQUERDO: NATHAN EM BASE BOXE */}
+          <button
+            type="button"
+            onClick={onOpenCharacterModal}
+            className="relative z-20 flex flex-col items-center shrink-0 cursor-pointer focus:outline-none group"
+            title="Clique para ver Atributos do Personagem"
+          >
+            {/* Dano flutuante quando Nathan apanha */}
+            <AnimatePresence>
+              {heroHitDisplay && heroHitDisplay.damage > 0 && (
+                <motion.div
+                  key={`hero-dmg-${heroHitDisplay.id}`}
+                  initial={{ y: 4, opacity: 0 }}
+                  animate={{ y: -14, opacity: [0, 1, 1, 0] }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.48, ease: 'easeOut' }}
+                  className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap"
+                >
+                  <span className="text-xs font-black text-red-400">
+                    -{heroHitDisplay.damage}
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <div className="flex flex-col items-center mb-0.5 w-[76px] sm:w-[88px]">
+              <span className="text-[10px] font-bold text-white truncate max-w-full group-hover:text-sky-300">
+                {user.profile.name}
+              </span>
               <div className="w-full flex items-center gap-1 mt-0.5">
-                <div className="relative h-[5px] flex-1 rounded-[2px] border border-[#091224] bg-[#101D17] overflow-hidden shadow">
-                  <motion.div
-                    initial={false}
-                    animate={{ width: `${playerHpPct}%` }}
-                    transition={{ duration: 0.5, ease: 'easeOut' }}
-                    className={`h-full ${
-                      actualPlayerHp <= 0
-                        ? 'bg-red-600'
-                        : 'bg-gradient-to-b from-[#65ED82] to-[#1A7A30]'
+                <div className="h-[4px] flex-1 rounded-full bg-[#0D131F] overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      displayedPlayerHp <= 0 ? 'bg-red-500' : 'bg-emerald-500'
                     }`}
+                    style={{ width: `${playerHpPct}%` }}
                   />
                 </div>
-                <span className="font-pixel-vt text-[10px] leading-none text-white pixel-outline shrink-0">
-                  {displayedPlayerHp}/{maxPlayerHp}
+                <span className="text-[9px] font-mono-num text-slate-200 leading-none shrink-0">
+                  {displayedPlayerHp}
                 </span>
               </div>
             </div>
 
             <motion.div
+              key={heroTurnKey}
+              initial={false}
               animate={heroMotionAnimate}
               transition={heroMotionTransition}
             >
@@ -728,114 +1062,135 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
                 avatarUrl={user.profile.avatarUrl}
                 userName={user.profile.name}
                 characterClass={activeClass}
+                equippedGloveId={user.equippedGloveId}
                 isAttacking={isAttacking}
-                isRunning={isRunning}
+                isHit={isHeroHit}
+                activeSkillId={animatingSkillId}
                 facing="right"
               />
             </motion.div>
-          </div>
+          </button>
 
-          {/* WIDE OPEN CENTER FOR ATTACK ANIMATION */}
-          <div className="flex-1 min-w-[10px]" aria-hidden="true" />
+          <div className="flex-1 min-w-[8px]" aria-hidden="true" />
 
-          {/* RIGHT SIDE: STAGGERED 3 MINIONS (SELECTABLE) OR FINAL BOSS */}
+          {/* LADO DIREITO: INIMIGOS DETALHADOS OU BOSS */}
           <motion.div
             animate={enemyContainerAnimate}
-            transition={{ duration: 0.3, ease: 'easeOut' }}
-            className="flex items-center justify-end pr-0.5 sm:pr-2 shrink-0 min-h-0"
+            transition={{ duration: 0.24 }}
+            className="flex items-center justify-end shrink-0"
           >
             {boss.status === 'defeated' ? (
-              <div className="flex flex-col items-center justify-center text-center gap-0.5">
-                <div className="font-pixel text-[8px] sm:text-[9px] text-[#FFE135] pixel-outline">
-                  BOSS DERROTADO!
-                </div>
+              <div className="flex flex-col items-center gap-1 text-center">
+                <span className="text-[10px] font-bold text-amber-300">
+                  BOSS DERROTADO
+                </span>
                 <PixelBossSprite
                   bossId={boss.bossId}
                   bossName={boss.bossName}
                   isHit={false}
                   defeated
                   facing="left"
-                  sizeClass="w-12 h-12 sm:w-14 sm:h-14"
+                  sizeClass="w-14 h-14 sm:w-16 sm:h-16"
                 />
               </div>
-            ) : isFinalBossPhase ? (
-              <button
-                type="button"
-                onClick={() => {
-                  playBossClickGrowl();
-                  setBossClickStamp(Date.now());
-                }}
-                className="relative flex flex-col items-center focus:outline-none"
-                title={`${boss.bossName} - Boss Final`}
-              >
-                {/* Boss Overhead Full Name + Smooth HP Bar + Small HP Text */}
-                <div className="flex flex-col items-center mb-1 w-[104px] sm:w-[126px]">
-                  <div className="font-pixel text-[7px] sm:text-[8px] text-[#FF7D7D] pixel-outline leading-tight text-center whitespace-normal break-words w-full">
-                    {boss.bossName.toUpperCase()}
-                  </div>
-                  <div className="w-[92px] sm:w-[108px] flex items-center gap-1 mt-0.5">
-                    <div className="relative h-[5px] flex-1 rounded-[2px] border border-[#091224] bg-[#101D17] overflow-hidden shadow">
+            ) : activeIsFinalBoss ? (
+              <div className="relative flex flex-col items-center">
+                <AnimatePresence>
+                  {animatingHit?.target === 'boss' &&
+                    animatingHit.hasLanded &&
+                    !animatingHit.isImmune &&
+                    (animatingHit?.amount ?? 0) > 0 && (
                       <motion.div
-                        initial={false}
-                        animate={{ width: `${bossHpPct}%` }}
-                        transition={{ duration: 0.65, ease: 'easeOut' }}
-                        className="h-full bg-gradient-to-b from-[#65ED82] to-[#1A7A30]"
+                        key={`dmg-${animatingHit.id}-boss`}
+                        initial={{ y: 4, opacity: 0 }}
+                        animate={{ y: -16, opacity: [0, 1, 1, 0] }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.56, ease: 'easeOut' }}
+                        className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap"
+                      >
+                        <span
+                          className={`text-xs font-black ${
+                            animatingHit.isCrit ? 'text-yellow-300' : 'text-red-400'
+                          }`}
+                        >
+                          -{animatingHit.amount}
+                          {animatingHit.isCrit ? '!' : ''}
+                        </span>
+                      </motion.div>
+                    )}
+                </AnimatePresence>
+
+                <div className="flex flex-col items-center mb-1 w-[96px] sm:w-[114px]">
+                  <span className="text-[10px] font-bold text-red-300 text-center leading-tight">
+                    {boss.bossName}
+                  </span>
+                  <div className="w-full flex items-center gap-1 mt-0.5">
+                    <div className="h-[4px] flex-1 rounded-full bg-[#0D131F] overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 transition-all duration-300"
+                        style={{ width: `${bossHpPct}%` }}
                       />
                     </div>
-                    <span className="font-pixel-vt text-[10px] leading-none text-white pixel-outline shrink-0">
-                      {evalData.remainingHp}/{evalData.maxHp}
+                    <span className="text-[9px] font-mono-num text-slate-200 leading-none shrink-0">
+                      {displayedBossRemainingHp}
                     </span>
                   </div>
                 </div>
 
                 <motion.div
+                  key={
+                    attackingEnemyTarget === 'boss'
+                      ? `boss-atk-${heroHitDisplay?.id ?? 'lunge'}`
+                      : impactedTarget === 'boss'
+                      ? `boss-dmg-${animatingHit?.id}`
+                      : 'boss-idle'
+                  }
+                  initial={false}
                   animate={
-                    attackingEnemyTarget === 'boss' && animEnabled
-                      ? { x: [0, -24, 0], y: [0, -5, 0] }
-                      : animatingHit?.target === 'boss' &&
-                        !animatingHit.isImmune &&
-                        animEnabled
-                      ? { x: [0, 7, -7, 5, -3, 0], scale: [1, 0.94, 1.04, 1] }
-                      : bossClickStamp > 0 && animEnabled
-                      ? { scale: [1, 1.07, 0.97, 1] }
-                      : animEnabled
-                      ? { y: [0, -3, 0] }
-                      : { y: 0 }
+                    attackingEnemyTarget === 'boss'
+                      ? {
+                          x: ['0%', '-135%', '-135%', '0%'],
+                          y: [0, -8, -4, 0],
+                          opacity: 1,
+                        }
+                      : impactedTarget === 'boss' && !animatingHit?.isImmune
+                      ? {
+                          x: ['0%', '16%', '-14%', '11%', '-8%', '4%', '0%'],
+                          y: [0, -5, 3, -3, 2, 0, 0],
+                          opacity: [1, 0.25, 1, 0.25, 1, 1, 1],
+                        }
+                      : { x: '0%', y: 0, opacity: 1 }
                   }
                   transition={
                     attackingEnemyTarget === 'boss'
-                      ? { duration: 0.28 }
-                      : animatingHit?.target === 'boss'
-                      ? { duration: 0.34 }
-                      : bossClickStamp > 0 && Date.now() - bossClickStamp < 420
-                      ? { duration: 0.25 }
-                      : { duration: 2.1, repeat: Infinity, ease: 'easeInOut' }
+                      ? { duration: 0.5, times: [0, 0.36, 0.66, 1], ease: 'easeInOut' }
+                      : impactedTarget === 'boss'
+                      ? { duration: 0.48, ease: 'easeOut' }
+                      : { duration: 0.1 }
                   }
                 >
                   <PixelBossSprite
                     bossId={boss.bossId}
                     bossName={boss.bossName}
                     isHit={Boolean(
-                      animatingHit?.target === 'boss' && !animatingHit.isImmune
+                      impactedTarget === 'boss' && !animatingHit?.isImmune
                     )}
                     defeated={false}
                     facing="left"
-                    sizeClass="w-12 h-12 sm:w-15 sm:h-15"
                   />
                 </motion.div>
-              </button>
+              </div>
             ) : (
-              /* Staggered V-Formation: Front minion + 2 Back minions */
-              <div className="flex items-center gap-1 sm:gap-2.5">
-                {visibleWave[0] && (
+              <div className="flex items-center gap-1 sm:gap-2">
+                {activeWaveList[0] && (
                   <div className="flex items-center">
-                    {renderMinionSlot(visibleWave[0], 0)}
+                    {renderMinionSlot(activeWaveList[0], 0)}
                   </div>
                 )}
-                {(visibleWave[1] || visibleWave[2]) && (
-                  <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2">
-                    {visibleWave[1] && renderMinionSlot(visibleWave[1], 1)}
-                    {visibleWave[2] && renderMinionSlot(visibleWave[2], 2)}
+                {(activeWaveList[1] || activeWaveList[2]) && (
+                  <div className="flex flex-col items-center justify-center gap-1">
+                    {activeWaveList[1] && renderMinionSlot(activeWaveList[1], 1)}
+                    {activeWaveList[2] && renderMinionSlot(activeWaveList[2], 2)}
                   </div>
                 )}
               </div>
@@ -844,183 +1199,173 @@ export const RpgBattleCard: React.FC<RpgBattleCardProps> = ({
         </div>
       </BattlefieldPixelScene>
 
-      {/* Semana 7 CAOS FINAL Guild Shield Mini Strip if applicable */}
+      {/* ESCUDO FINAL SE APLICÁVEL */}
       {evalData.isFinalChaos && (
-        <div className="rpg-maker-window rounded-[3px] px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] text-[#FEF08A]">
-          <span className="inline-flex items-center gap-1 font-bold truncate">
-            <ShieldAlert className="w-3 h-3 shrink-0" />
+        <div className="rounded-lg bg-[#111A2B] border border-amber-500/30 px-2.5 py-1 flex items-center justify-between text-[11px] text-amber-200">
+          <span className="inline-flex items-center gap-1 font-semibold">
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
             {hasFullGuild ? 'Escudo quebrado (100%)' : 'Escudo 50%: use as 4 classes'}
           </span>
-          <span className="font-pixel-vt text-xs shrink-0">{guildClasses.length}/4</span>
+          <span className="font-mono-num">{guildClasses.length}/4</span>
         </div>
       )}
 
-      {/* COMPACT 1-LINE BATTLE STATUS BOX (NO DAMAGE POP-UPS) */}
-      <div className="rpg-maker-window rounded-[3px] px-2.5 py-1.5 min-h-[34px] flex items-center justify-between gap-2">
-        {isAttacking && animatingHit ? (
-          <div className="font-pixel-vt text-[15px] leading-tight text-[#FFE135] pixel-outline truncate">
-            ▶ ✨ {activeClass} usou {animatingHit.skillName}!
-          </div>
-        ) : heroHitDisplay ? (
-          <div className="font-pixel-vt text-[15px] leading-tight text-[#FF7D7D] pixel-outline truncate">
-            ▶ ⚔️ {heroHitDisplay.attackerName} atacou!
-          </div>
-        ) : battleHintMessage ? (
-          <div className="font-pixel-vt text-[15px] leading-tight text-amber-300 pixel-outline truncate">
-            ▶ {battleHintMessage}
-          </div>
-        ) : actualPlayerHp <= 0 ? (
-          <div className="flex items-center justify-between w-full gap-2">
-            <span className="font-pixel-vt text-[15px] leading-tight text-[#FF6B6B] pixel-outline">
-              ▶ 💀 HP zerado! Use ou compre um Revive na Loja.
-            </span>
-            {onOpenShop && (
-              <button
-                type="button"
-                onClick={onOpenShop}
-                className="font-pixel-vt text-[14px] leading-none text-amber-300 underline shrink-0"
-              >
-                Loja →
-              </button>
-            )}
-          </div>
-        ) : user.lastBossEscapeMessage ? (
-          <>
-            <div className="font-pixel-vt text-[15px] leading-tight text-[#FF6B6B] pixel-outline truncate">
-              ▶ {user.lastBossEscapeMessage}
-            </div>
-            {onDismissLastAttack && (
-              <button
-                type="button"
-                onClick={onDismissLastAttack}
-                aria-label="Fechar aviso"
-                className="text-white/75 hover:text-white p-0.5 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </>
-        ) : latestAttack?.immune ? (
-          <>
-            <div className="font-pixel-vt text-[15px] leading-tight min-w-0 truncate">
-              <span className="text-[#FF6B6B] pixel-outline">
-                ▶ 🛡️ Imune! Troque para {boss.mainClass} (ataque mantido)
-              </span>
-            </div>
-            {onDismissLastAttack && (
-              <button
-                type="button"
-                onClick={onDismissLastAttack}
-                aria-label="Fechar aviso de imunidade"
-                className="text-white/75 hover:text-white p-0.5 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </>
-        ) : (latestAttack?.almaHealAmount ?? 0) > 0 ? (
-          <>
-            <div className="font-pixel-vt text-[15px] leading-tight min-w-0 truncate text-emerald-300 pixel-outline">
-              ▶ 💚 Alma dos Minions: +6% HP restaurado!
-            </div>
-            {onDismissLastAttack && (
-              <button
-                type="button"
-                onClick={onDismissLastAttack}
-                aria-label="Fechar aviso"
-                className="text-white/75 hover:text-white p-0.5 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </>
-        ) : boss.status === 'defeated' ? (
-          <div className="font-pixel-vt text-[15px] leading-tight text-emerald-300 pixel-outline">
-            ▶ Vitória! Todos os inimigos e o Boss foram derrotados.
-          </div>
-        ) : actionsCount === 0 ? (
-          <div className="flex items-center justify-between w-full gap-2">
-            <span className="font-pixel-vt text-[15px] leading-tight text-white pixel-outline truncate">
-              ▶ Complete missões de {activeClass} na Rotina para ganhar ataques
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('routine')}
-              className="font-pixel-vt text-[14px] leading-none text-[#93C5FD] underline shrink-0"
-            >
-              Rotina →
-            </button>
-          </div>
-        ) : (
-          <div className="font-pixel-vt text-[15px] leading-tight text-white pixel-outline truncate">
-            ▶ {activeSkillName} · Alvo:{' '}
-            {activeSelectedEnemy ? activeSelectedEnemy.name : boss.bossName}
-          </div>
-        )}
+      {/* BARRA ÚNICA DE PP (10/10) + LOG DE BATALHA CENTRALIZADO EM 1 LINHA (SEM CLIQUE/LINK/SETA) */}
+      <div className="rounded-lg bg-[#080F1C] border border-[#18253C] px-2.5 py-1.5 space-y-1.5 select-none">
+        <div className="h-[4px] w-full rounded-full bg-[#131C2E] overflow-hidden">
+          <div
+            className="h-full bg-red-500 transition-all duration-300"
+            style={{ width: `${ppBarPct}%` }}
+          />
+        </div>
+        <div
+          className={`text-[11px] sm:text-xs font-medium leading-tight text-center whitespace-normal break-words ${battleLogDisplay.color}`}
+        >
+          {battleLogDisplay.text}
+        </div>
       </div>
 
-      {/* QUICK POTIONS BAR (ONLY SHOWN WHEN PLAYER HAS POTIONS, BUFF ACTIVE, OR 0 HP) */}
-      {hasAnyPotionsOrBuff && (
+      {/* ITENS DE BATALHA DA LOJA (BANDAGEM, BEBIDA ESPORTIVA, MARMITA FITNESS, SEGUNDO FÔLEGO) */}
+      {hasAnyBattleItems && (
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          {user.rpgAtkBuffActive && (
-            <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold">
-              ⚔️ Dano 2x Ativo
+          {inv.bandagens > 0 && onUsePotion && actualPlayerHp > 0 && actualPlayerHp < maxPlayerHp && (
+            <button
+              type="button"
+              onClick={() => onUsePotion('bandagem')}
+              disabled={isResolvingTurn}
+              className="px-2 py-0.5 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-200 font-semibold hover:bg-emerald-600/35 disabled:opacity-50"
+            >
+              🩹 Bandagem +30 ({inv.bandagens})
+            </button>
+          )}
+          {inv.bebidasEsportivas > 0 && onUsePotion && actualPlayerHp > 0 && actualPlayerHp < maxPlayerHp && (
+            <button
+              type="button"
+              onClick={() => onUsePotion('bebida-esportiva')}
+              disabled={isResolvingTurn}
+              className="px-2 py-0.5 rounded bg-sky-600/20 border border-sky-500/40 text-sky-200 font-semibold hover:bg-sky-600/35 disabled:opacity-50"
+            >
+              🥤 Bebida +50 ({inv.bebidasEsportivas})
+            </button>
+          )}
+          {inv.marmitasFitness > 0 && onUsePotion && actualPlayerHp > 0 && actualPlayerHp < maxPlayerHp && (
+            <button
+              type="button"
+              onClick={() => onUsePotion('marmita-fitness')}
+              disabled={isResolvingTurn || marmitaUsed}
+              className={`px-2 py-0.5 rounded border font-semibold ${
+                marmitaUsed
+                  ? 'bg-slate-800/40 border-slate-700 text-slate-500 cursor-not-allowed'
+                  : 'bg-amber-600/20 border-amber-500/40 text-amber-200 hover:bg-amber-600/35'
+              } disabled:opacity-50`}
+            >
+              🍱 Marmita 100% ({inv.marmitasFitness}){marmitaUsed ? ' · usada' : ''}
+            </button>
+          )}
+          {inv.segundosFolegos > 0 && actualPlayerHp > 0 && !segundoFolegoUsed && (
+            <span className="px-2 py-0.5 rounded bg-orange-500/15 border border-orange-500/35 text-orange-200 font-semibold">
+              🔥 Segundo Fôlego pronto ({inv.segundosFolegos})
             </span>
           )}
-          {inv.hpPotions > 0 && onUsePotion && actualPlayerHp > 0 && actualPlayerHp < maxPlayerHp && (
+          {canUseManualSegundoFolego && onUsePotion && (
             <button
               type="button"
-              onClick={() => onUsePotion('potion-hp')}
-              disabled={isResolvingTurn}
-              className="px-2 py-0.5 rounded bg-emerald-600/25 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-600/40 font-semibold"
+              onClick={() => onUsePotion('segundo-folego')}
+              className="px-2.5 py-0.5 rounded bg-orange-600/25 border border-orange-500/50 text-orange-100 font-semibold hover:bg-orange-600/40"
             >
-              🧪 Vida ({inv.hpPotions})
+              🔥 Usar Segundo Fôlego ({inv.segundosFolegos})
             </button>
           )}
-          {inv.atkPotions > 0 && onUsePotion && !user.rpgAtkBuffActive && actualPlayerHp > 0 && (
+          {needsWaveRetry && onRetryBattle && (
             <button
               type="button"
-              onClick={() => onUsePotion('potion-atk')}
-              disabled={isResolvingTurn}
-              className="px-2 py-0.5 rounded bg-orange-600/25 border border-orange-400/50 text-orange-200 hover:bg-orange-600/40 font-semibold"
+              onClick={onRetryBattle}
+              className="px-2.5 py-0.5 rounded bg-red-600/25 border border-red-500/50 text-red-100 font-semibold hover:bg-red-600/40"
             >
-              ⚔️ Poção Atk ({inv.atkPotions})
-            </button>
-          )}
-          {inv.revives > 0 && onUsePotion && actualPlayerHp <= 0 && (
-            <button
-              type="button"
-              onClick={() => onUsePotion('potion-revive')}
-              className="px-2 py-0.5 rounded bg-pink-600/30 border border-pink-400/60 text-pink-100 hover:bg-pink-600/45 font-bold"
-            >
-              💖 Usar Revive ({inv.revives})
+              🔄 Reiniciar Onda (100% HP)
             </button>
           )}
         </div>
       )}
 
-      {/* ATACAR BUTTON SHOWING CLASS ATTACK NAME + "Ataques: X/5" */}
-      <button
-        type="button"
-        disabled={isResolvingTurn || isTransitioning}
-        onClick={handlePressAtacar}
-        className={`w-full min-h-[44px] border-2 border-white bg-gradient-to-r from-[#F97316] via-[#EA580C] to-[#DC2626] hover:from-[#FB923C] hover:to-[#EF4444] active:scale-[0.99] transition-all shadow-[0_0_0_2px_#091330,0_4px_16px_rgba(234,88,12,0.45)] flex items-center justify-center gap-2.5 px-3 ${
-          isResolvingTurn ||
-          isTransitioning ||
-          boss.status === 'defeated' ||
-          actionsCount === 0 ||
-          actualPlayerHp <= 0
-            ? 'opacity-80 cursor-not-allowed'
-            : ''
-        }`}
-      >
-        <Sword className="w-4 h-4 text-[#FFE135]" />
-        <span className="font-pixel text-[10px] sm:text-xs text-white pixel-outline tracking-wider truncate">
-          {isResolvingTurn
-            ? `${activeSkillName.toUpperCase()}...`
-            : `ATACAR · ${activeSkillName} (${actionsCount}/5)`}
-        </span>
-      </button>
+      {/* BOTÕES DE ATAQUE 2x2 COMPACTOS (1 CLIQUE = 1 ATAQUE, CUSTO PP, BLOQUEADO EM PRETO) */}
+      {stageRequiredClass === 'Atleta' ? (
+        <div className="grid grid-cols-2 gap-1.5">
+          {ATLETA_SKILLS.map((skill) => {
+            const isUnlocked = stageClassLevel >= skill.unlockLevel;
+            if (!isUnlocked) {
+              return (
+                <button
+                  key={skill.id}
+                  type="button"
+                  disabled
+                  aria-label="Ataque bloqueado"
+                  className="h-10 rounded-xl bg-[#050609] border border-[#151821] flex items-center justify-center gap-1.5 cursor-not-allowed select-none"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="text-sm leading-none brightness-0 opacity-25 select-none"
+                  >
+                    {skill.icon}
+                  </span>
+                  <Lock className="w-3.5 h-3.5 text-slate-600" />
+                </button>
+              );
+            }
+
+            const hasEnoughPp = currentPp >= skill.ppCost;
+            const isDisabled = isResolvingTurn || isTransitioning || !hasEnoughPp;
+
+            return (
+              <button
+                key={skill.id}
+                type="button"
+                disabled={isDisabled}
+                onClick={() => triggerImmediateAttack(skill.id)}
+                className={`h-10 px-2.5 rounded-xl border flex items-center justify-between gap-1.5 text-xs sm:text-[13px] transition-colors ${
+                  hasEnoughPp
+                    ? 'bg-[#151A26] hover:bg-[#1C2333] active:scale-[0.98] border-red-500/80 text-white cursor-pointer disabled:opacity-60'
+                    : 'bg-[#161920] border-[#252A36] text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0 font-semibold">
+                  <span aria-hidden="true" className="text-sm leading-none shrink-0">
+                    {skill.icon}
+                  </span>
+                  <span className="truncate">{skill.name}</span>
+                </span>
+                <span
+                  className={`text-[10px] font-bold shrink-0 ${
+                    hasEnoughPp ? 'text-red-300' : 'text-slate-600'
+                  }`}
+                >
+                  {skill.ppCost} PP
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={isResolvingTurn || isTransitioning || currentPp < 1}
+          onClick={() => triggerImmediateAttack()}
+          className={`w-full h-10 px-3 rounded-xl border flex items-center justify-between text-xs sm:text-[13px] transition-colors ${
+            currentPp >= 1
+              ? 'bg-[#151A26] hover:bg-[#1C2333] active:scale-[0.98] border-sky-500/80 text-white cursor-pointer'
+              : 'bg-[#161920] border-[#252A36] text-slate-500 cursor-not-allowed'
+          }`}
+        >
+          <span className="font-semibold truncate">{stageSkillName}</span>
+          <span
+            className={`text-[10px] font-bold shrink-0 ${
+              currentPp >= 1 ? 'text-sky-300' : 'text-slate-600'
+            }`}
+          >
+            1 PP
+          </span>
+        </button>
+      )}
     </section>
   );
 };

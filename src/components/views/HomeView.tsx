@@ -5,23 +5,21 @@ import {
   Dumbbell,
   Flame,
   Plus,
-  Shield,
   Target,
   Trophy,
   Wallet,
 } from 'lucide-react';
 import {
   ApiceUserData,
-  AttributeKey,
+  AtletaSkillId,
   BossHitAnimationData,
   NavTab,
+  RpgBattleItemId,
   RpgEnemyTurnHit,
   RpgTargetId,
   UserProfile,
 } from '../../types/apice';
 import {
-  ATTRIBUTE_KEYS,
-  computeAttributes,
   computeCaloriesBurnedSummary,
   computeStreak,
   formatBRL,
@@ -30,16 +28,22 @@ import {
   getTodayISO,
 } from '../../utils/rpg';
 import { RpgBattleCard } from '../common/RpgBattleCard';
-import { StreakWidget } from '../common/StreakWidget';
 import { FireCalendar } from '../common/FireCalendar';
+import { AthleteModal } from '../common/AthleteModal';
 
 interface HomeViewProps {
   user: ApiceUserData;
   bossHit?: BossHitAnimationData | null;
   onToggleTask: (taskId: string, date?: string) => void;
-  onExecuteAttack: (taskId: string, target: RpgTargetId, date?: string) => boolean;
+  onExecuteAttack: (
+    taskId: string,
+    target: RpgTargetId,
+    date?: string,
+    skillId?: AtletaSkillId
+  ) => boolean;
+  onRetryBattle?: () => void;
   onResolveOpeningEnemyTurn?: (date?: string) => RpgEnemyTurnHit[];
-  onUsePotion?: (potionId: 'potion-hp' | 'potion-atk' | 'potion-revive') => void;
+  onUsePotion?: (itemId: RpgBattleItemId) => void;
   onDepositToGoal: (goalId: string, amount: number) => void;
   onNavigate: (tab: NavTab) => void;
   onLoadDemo: () => void;
@@ -52,19 +56,12 @@ interface HomeViewProps {
   onOpenTitles?: () => void;
 }
 
-const ATTR_BAR_COLOR: Record<AttributeKey, string> = {
-  Disciplina: 'from-[#2563EB] to-[#60A5FA]',
-  Saúde: 'from-emerald-600 to-emerald-400',
-  Força: 'from-orange-600 to-amber-400',
-  Conhecimento: 'from-purple-600 to-violet-400',
-  Finanças: 'from-amber-500 to-yellow-300',
-  Produtividade: 'from-cyan-600 to-sky-400',
-};
-
 export const HomeView: React.FC<HomeViewProps> = ({
   user,
   bossHit,
+  onToggleTask,
   onExecuteAttack,
+  onRetryBattle,
   onResolveOpeningEnemyTurn,
   onUsePotion,
   onDepositToGoal,
@@ -78,6 +75,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [guardarOpen, setGuardarOpen] = useState(false);
   const [guardarValor, setGuardarValor] = useState('');
+  const [isAthleteModalOpen, setIsAthleteModalOpen] = useState(false);
 
   const today = getTodayISO();
   const weekCutoff = getRelativeDateISO(-6);
@@ -160,8 +158,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     };
   }, [user, today, weekCutoff, monthPrefix]);
 
-  const attributes = useMemo(() => computeAttributes(user), [user]);
-
   const handleConfirmGuardar = (e: React.FormEvent) => {
     e.preventDefault();
     if (!metaPrincipal) return;
@@ -174,29 +170,70 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* 1. Campo de Batalha RPG */}
+      {/* 1. Barra de Nível Simples e Fina (Colada no topo do RPG, clicável para abrir dados do personagem) */}
+      <div
+        onClick={() => setIsAthleteModalOpen(true)}
+        className="flex items-center gap-3 px-1 py-1 text-xs text-[#EAF1FF] cursor-pointer hover:bg-white/[0.04] rounded-lg transition-colors group"
+        title="Clique para ver os Atributos do Personagem"
+      >
+        <span className="font-mono-num font-bold text-white group-hover:text-[#82B6FF] transition-colors">
+          Nv. {levelInfo.level}
+        </span>
+        <div className="flex-1 h-1.5 rounded-full bg-[#081426] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-[#3B82F6]"
+            style={{ width: `${levelInfo.progressPct}%` }}
+          />
+        </div>
+        <span className="font-mono-num text-[11px] text-[#8CA8D4] whitespace-nowrap">
+          {levelInfo.currentXpInLevel} / {levelInfo.xpRequiredForNext} XP
+        </span>
+      </div>
+
+      {/* 2. Campo de Batalha RPG (No meio, logo abaixo da barra de nível) */}
       <RpgBattleCard
         user={user}
         todayISO={today}
         bossHit={bossHit}
         onExecuteAttack={onExecuteAttack}
+        onRetryBattle={onRetryBattle}
         onResolveOpeningEnemyTurn={onResolveOpeningEnemyTurn}
         onUsePotion={onUsePotion}
         onOpenShop={onOpenShop}
         onNavigate={onNavigate}
         onUpdateProfile={onUpdateProfile}
         onDismissLastAttack={onDismissLastAttack}
+        onOpenCharacterModal={() => setIsAthleteModalOpen(true)}
       />
 
-      {/* 2. Card de Sequência */}
-      <StreakWidget
-        consistencyLog={user.consistencyLog}
-        streakResetDate={user.streakResetDate}
-        onCheckIn={onCheckIn}
-        isCheckedInToday={isCheckedInToday}
-      />
+      {/* 3. Rotina de Hoje (Logo abaixo do RPG, faixa fina e simples) */}
+      <div
+        onClick={() => onNavigate('routine')}
+        className="cursor-pointer px-3 py-1.5 bg-[#0D1E38]/90 border border-[#1D3E73]/40 rounded-md space-y-1 hover:border-[#438DFF]/50 transition-colors"
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-5 h-5 rounded bg-blue-500/20 flex items-center justify-center">
+              <CheckCircle2 className="w-3.5 h-3.5 text-blue-400" />
+            </div>
+            <span className="text-xs font-bold text-[#EAF1FF]">
+              Rotina de Hoje
+            </span>
+          </div>
+          <div className="flex items-center gap-1 text-[11px] font-semibold text-[#82B6FF]">
+            <span>{routineSummary.done}/{routineSummary.total} concluídas</span>
+            <ArrowRight className="w-3 h-3" />
+          </div>
+        </div>
+        <div className="h-1 w-full rounded-full bg-[#081426] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-blue-500 transition-all duration-300"
+            style={{ width: `${routineSummary.pct}%` }}
+          />
+        </div>
+      </div>
 
-      {/* 3. Meta Principal */}
+      {/* 4. Meta Principal */}
       {metaPrincipal ? (
         <section className="rounded-2xl border border-[#1D3E73]/65 bg-[#0D1E38] overflow-hidden shadow-lg">
           {metaPrincipal.imagem && (
@@ -329,79 +366,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* 4. Card de Nível Clean */}
-      <section className="rounded-2xl border border-[#1D3E73]/60 bg-[#0D1E38] p-4 space-y-3">
-        {isNearLevelUp && (
-          <div className="rounded-xl border border-amber-400/60 bg-amber-500/15 px-3 py-1.5 text-xs font-extrabold text-amber-300 animate-pulse text-center">
-            ⚡ QUASE LÁ! Faltam{' '}
-            {levelInfo.xpRemainingToNextLevel.toLocaleString('pt-BR')} XP pra NV.{' '}
-            {levelInfo.level + 1}
-          </div>
-        )}
-
-        <div className="flex items-center gap-3.5">
-          <div className="w-14 h-14 rounded-2xl border-2 border-[#438DFF] bg-[#10264A] shadow-[0_0_16px_rgba(67,141,255,0.3)] flex items-center justify-center shrink-0">
-            <span className="font-mono-num text-2xl font-black text-white">
-              {levelInfo.level}
-            </span>
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="font-display text-lg font-extrabold text-[#EAF1FF] leading-tight truncate">
-              {levelInfo.sublevelTitle}
-            </div>
-            <div className="text-xs font-medium text-[#8CA8D4] mt-0.5">
-              {levelInfo.sublevelTitle} - {levelInfo.sublevelProgress}/10
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex-1 h-3 rounded-full bg-[#081426] border border-[#1D3E73]/70 overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                isNearLevelUp
-                  ? 'bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-400 animate-pulse shadow-[0_0_12px_rgba(250,204,21,0.6)]'
-                  : 'bg-gradient-to-r from-[#2563EB] via-[#438DFF] to-[#82B6FF] shadow-[0_0_10px_rgba(67,141,255,0.45)]'
-              }`}
-              style={{ width: `${levelInfo.progressPct}%` }}
-            />
-          </div>
-          <span className="font-mono-num text-xs font-bold text-white whitespace-nowrap">
-            {levelInfo.currentXpInLevel} / {levelInfo.xpRequiredForNext} XP
-          </span>
-        </div>
-      </section>
-
-      {/* 5. Resumo Rotina de Hoje (Missões completas ficam na aba Rotina) */}
-      <button
-        type="button"
-        onClick={() => onNavigate('routine')}
-        className="w-full text-left rounded-2xl border border-[#1D3E73]/60 bg-[#0D1E38] hover:border-[#438DFF]/70 p-4 space-y-2.5 transition-colors"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#438DFF]" />
-            <span className="font-display text-sm font-bold text-[#EAF1FF]">
-              Rotina de Hoje
-            </span>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#82B6FF]">
-            {routineSummary.done}/{routineSummary.total} concluídas
-            <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </div>
-        <div className="h-2 w-full rounded-full bg-[#081426] overflow-hidden">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#60A5FA] transition-all duration-300"
-            style={{ width: `${routineSummary.pct}%` }}
-          />
-        </div>
-      </button>
-
-      {/* 6. Calendário de Fogo */}
+      {/* 5. Streak + Calendário Unificados */}
       <FireCalendar user={user} onOpenTitles={onOpenTitles} />
 
-      {/* 7. Treinos Registrados */}
+      {/* 6. Treinos Registrados */}
       <section className="rounded-2xl border border-[#1D3E73]/60 bg-[#0D1E38] p-4 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -485,45 +453,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* 8. Atributos Pessoais */}
-      <section className="rounded-2xl border border-[#1D3E73]/60 bg-[#0D1E38] p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-[#438DFF]" />
-            <h2 className="font-display text-sm sm:text-base font-bold text-[#EAF1FF]">
-              Atributos Pessoais
-            </h2>
-          </div>
-          <span className="text-xs font-semibold text-[#82B6FF]">
-            {user.profile.characterClass}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {ATTRIBUTE_KEYS.map((key) => {
-            const val = attributes[key] ?? 0;
-            const barPct = Math.min(100, Math.round((val / 100) * 100));
-            return (
-              <div
-                key={key}
-                className="rounded-xl border border-[#1D3E73]/55 bg-[#081426] px-3 py-2 space-y-1.5"
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#CFE0FA]">{key}</span>
-                  <span className="font-mono-num font-bold text-white">{val}</span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-[#102344] overflow-hidden">
-                  <div
-                    className={`h-full rounded-full bg-gradient-to-r ${ATTR_BAR_COLOR[key]}`}
-                    style={{ width: `${barPct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
       {/* Aviso discreto só se Modo Demo estiver ligado */}
       {user.hasDemoData && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-[#438DFF]/30 bg-[#12315B]/45 px-3 py-2 text-xs text-[#EAF1FF]">
@@ -537,6 +466,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Modal do Atleta com foto grande, nome, nível e atributos pessoais */}
+      <AthleteModal
+        isOpen={isAthleteModalOpen}
+        onClose={() => setIsAthleteModalOpen(false)}
+        user={user}
+      />
     </div>
   );
 };

@@ -31,12 +31,10 @@ export const StreakWidget: React.FC<StreakWidgetProps> = ({
     prevCheckedRef.current = nowChecked;
   }, [isCheckedInToday]);
 
-  // Compute current calendar week starting on Monday (Segunda-feira):
-  // S - T - Q - Q - S - S - D
   const [yearStr, monthStr, dayStr] = todayISO.split('-');
   const todayDate = new Date(Number(yearStr), Number(monthStr) - 1, Number(dayStr), 12, 0, 0);
-  const jsDay = todayDate.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-  const mondayOffset = (jsDay + 6) % 7; // Monday = 0, Tuesday = 1, ..., Sunday = 6
+  const jsDay = todayDate.getDay();
+  const mondayOffset = (jsDay + 6) % 7;
 
   const weekLabels = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
 
@@ -58,10 +56,8 @@ export const StreakWidget: React.FC<StreakWidgetProps> = ({
   });
 
   return (
-    <div className="rounded-2xl border border-[#1D3E73]/40 bg-[#0E203C] px-3.5 pt-3 pb-2.5 sm:px-4 sm:pt-3.5 sm:pb-3 space-y-2.5">
-      {/* Linha 1: Lado esquerdo (ícone + dias) e Lado direito (2 linhas em cinza) na MESMA linha */}
+    <div className="rounded-2xl border border-[#1D3E73]/40 bg-[#0E203C] px-3.5 pt-3 pb-3 sm:px-4 sm:pt-3.5 sm:pb-3.5 space-y-3">
       <div className="flex items-center justify-between gap-3">
-        {/* Do lado esquerdo: ícone grande de fogo + "3 dias" em negrito */}
         <div className="flex items-center gap-3">
           <motion.div
             animate={
@@ -79,7 +75,6 @@ export const StreakWidget: React.FC<StreakWidgetProps> = ({
           </span>
         </div>
 
-        {/* Do lado direito, na MESMA linha, alinhado à direita e em 2 linhas pequenas em cinza */}
         <div className="text-right text-xs font-medium leading-tight select-none">
           <div className="text-[#8CA8D4] font-semibold">
             {streak} {streak === 1 ? 'dia de fogo.' : 'dias de fogo.'}
@@ -90,24 +85,40 @@ export const StreakWidget: React.FC<StreakWidgetProps> = ({
         </div>
       </div>
 
-      {/* Embaixo: só as 7 bolinhas da semana, sem nenhum texto embaixo delas */}
-      <div className="flex items-center gap-2 sm:gap-2.5">
-        {weekDays.map((d) => (
-          <div key={d.dateISO} className="flex flex-col items-center gap-1">
-            <span className="text-[10px] font-semibold text-[#8CA8D4] leading-none select-none">
-              {d.label}
-            </span>
-            <div
-              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
-                d.hasDone
-                  ? 'bg-[#2563EB] text-white'
-                  : 'bg-[#081426] border border-white/[0.08]'
-              }`}
-            >
-              {d.hasDone && <span>✓</span>}
-            </div>
-          </div>
-        ))}
+      {/* Fileira de dias limpa, com linha de progresso fina e bolinhas elegantes */}
+      <div className="relative pt-1 pb-0.5 px-1">
+        {/* Linha fina ligando as bolinhas */}
+        <div className="absolute top-[22px] left-4 right-4 h-[2px] bg-[#1D3E73]/50 z-0" />
+
+        <div className="relative z-10 flex items-center justify-between">
+          {weekDays.map((d) => {
+            const isToday = d.dateISO === todayISO;
+            return (
+              <div key={d.dateISO} className="flex flex-col items-center gap-1.5">
+                <span className="text-[10px] font-medium text-slate-400 leading-none select-none">
+                  {d.label}
+                </span>
+                <div
+                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center text-[10px] font-bold transition-all ${
+                    d.hasDone
+                      ? isToday
+                        ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white ring-2 ring-blue-400/60 shadow-sm'
+                        : 'bg-blue-600/85 text-white'
+                      : isToday
+                      ? 'bg-gradient-to-br from-blue-500/30 to-blue-600/30 text-blue-200 ring-2 ring-blue-400/50 border border-blue-400/40'
+                      : 'bg-[#12223c] text-slate-400 border border-slate-700/50'
+                  }`}
+                >
+                  {d.hasDone ? (
+                    <span className="text-xs">✓</span>
+                  ) : isToday ? (
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

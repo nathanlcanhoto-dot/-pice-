@@ -189,6 +189,18 @@ export interface WeeklyBossDamageEvent {
 
 export type RpgTargetId = 'boss' | 'minion1' | 'minion2' | 'minion3';
 
+export type AtletaSkillId =
+  | 'soco_relampago'
+  | 'sprint'
+  | 'joelhada_voadora'
+  | 'martelo_duplo';
+
+export type RpgBattleItemId =
+  | 'bandagem'
+  | 'bebida-esportiva'
+  | 'marmita-fitness'
+  | 'segundo-folego';
+
 export interface RpgCampaignEnemyDef {
   index: number; // 0..49
   typeIndex: number; // 0..9
@@ -226,9 +238,13 @@ export interface RpgAttackBreakdown {
   isCrit?: boolean;
   atkPotionUsed?: boolean;
   playerFirst?: boolean;
+  revivedBySegundoFolego?: boolean;
+  revivedDuringEnemyFirst?: boolean;
   enemyFirstHits?: RpgEnemyTurnHit[];
   enemyTurnHits?: RpgEnemyTurnHit[];
   classSkillName?: string;
+  skillId?: AtletaSkillId;
+  skillPower?: number;
   almaHealAmount?: number;
   missionTitle: string;
   targetId?: RpgTargetId;
@@ -242,6 +258,8 @@ export interface BossHitAnimationData {
   isCrit: boolean;
   isImmune?: boolean;
   classSkillName?: string;
+  skillId?: AtletaSkillId;
+  skillPower?: number;
   label: string;
   timestamp: number;
 }
@@ -308,6 +326,8 @@ export interface WeeklyBossState {
   waveStarter?: 'player' | 'enemies'; // decided by Produtividade vs enemy speed
   waveTurnPhase?: 'player' | 'enemies';
   waveOpeningPending?: boolean; // true when enemies won speed check and haven't taken opening turn yet
+  marmitaUsedInBattle?: boolean;
+  segundoFolegoUsedInBattle?: boolean;
   status: 'active' | 'defeated';
   defeatedAtDate?: string;
   defeatedInDays?: number;
@@ -359,6 +379,8 @@ export interface XpEvent {
   xp: number;
   date: string; // YYYY-MM-DD
   timestamp: string;
+  characterClass?: CharacterClass;
+  classes?: CharacterClass[];
 }
 
 export interface Challenge {
@@ -494,12 +516,19 @@ export interface ApiceUserData {
     characterClass?: CharacterClass;
   }[];
   rpgActionsMigrated?: boolean;
+  rpgPp?: number;
+  rpgPpDate?: string;
+  ppGrantedMissionIdsByDate?: Record<string, string[]>;
+  rpgTestZeroedOnceV1?: boolean;
   classXp?: Partial<Record<CharacterClass, number>>;
   rpgInventory?: {
-    hpPotions: number;
-    atkPotions: number;
-    revives: number;
+    bandagens: number;
+    bebidasEsportivas: number;
+    marmitasFitness: number;
+    segundosFolegos: number;
   };
+  ownedGloves?: string[];
+  equippedGloveId?: string | null;
   rpgAtkBuffActive?: boolean;
   streakResetDate?: string;
   lastBossEscapeMessage?: string | null;

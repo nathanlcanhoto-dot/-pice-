@@ -2,11 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
-  Edit3,
   Lock,
   Plus,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -41,7 +39,6 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
   onDeleteTask,
 }) => {
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [poppedTasks, setPoppedTasks] = useState<Record<string, number>>({});
 
   // Task form state
@@ -88,36 +85,23 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
   };
 
   const openCreateModal = () => {
-    setEditingTask(null);
     setTitle('');
     setCategory('Disciplina');
     setXp(30);
     setModalOpen(true);
   };
 
-  const openEditModal = (t: TaskItem) => {
-    if (isRoutineMasterTask(t)) return;
-    setEditingTask(t);
-    setTitle(t.title);
-    setCategory(t.category);
-    setXp(t.xp);
-    setModalOpen(true);
-  };
-
   const handleTaskSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    onSaveTask(
-      {
-        title: title.trim(),
-        time: editingTask?.time || '00',
-        category,
-        xp: Math.max(5, Math.min(300, Number(xp) || 20)),
-        recurrence: 'diaria',
-        routineId: 'default',
-      },
-      editingTask?.id
-    );
+    onSaveTask({
+      title: title.trim(),
+      time: '00',
+      category,
+      xp: Math.max(5, Math.min(300, Number(xp) || 20)),
+      recurrence: 'diaria',
+      routineId: 'default',
+    });
     setModalOpen(false);
   };
 
@@ -365,28 +349,12 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
                   </AnimatePresence>
 
                   <span
-                    className={`font-mono-num text-xs font-bold mr-2 ${
+                    className={`font-mono-num text-xs font-bold ${
                       isPopping ? 'text-emerald-300' : 'text-[#82B6FF]'
                     }`}
                   >
                     +{task.xp} XP
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(task)}
-                    aria-label="Editar missão"
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#8CA8D4] hover:bg-[#12315B] hover:text-[#EAF1FF]"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteTask(task.id)}
-                    aria-label="Excluir missão"
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#8CA8D4] hover:bg-[#F43F5E]/20 hover:text-[#F43F5E]"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
                 </div>
               </motion.div>
             );
@@ -394,7 +362,7 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
         </div>
       )}
 
-      {/* Modal: Create/Edit Mission */}
+      {/* Modal: Nova Missão */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
@@ -407,7 +375,7 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-bold text-[#EAF1FF]">
-                {editingTask ? 'Editar Missão' : 'Nova Missão'}
+                Nova Missão
               </h3>
               <button
                 type="button"
@@ -470,7 +438,7 @@ export const RoutineView: React.FC<RoutineViewProps> = ({
                 type="submit"
                 className="flex-1 min-h-[44px] rounded-xl bg-[#438DFF] text-sm font-semibold text-[#EAF1FF] hover:bg-[#5A9CFF] transition-colors"
               >
-                {editingTask ? 'Salvar Alterações' : 'Criar Missão'}
+                Criar Missão
               </button>
               <button
                 type="button"

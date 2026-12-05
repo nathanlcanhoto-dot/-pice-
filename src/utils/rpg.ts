@@ -15,6 +15,7 @@ import {
   inferConquistaCategory,
 } from '../data/achievements';
 import { ClasseKey } from '../data/presets';
+import { getAtletaGloveById } from '../data/shopAndRewards';
 
 export interface LevelInfo {
   level: number;
@@ -452,7 +453,28 @@ export function computeFinanceSummary(user: ApiceUserData): FinanceSummary {
   };
 }
 
-export function computeAttributes(user: ApiceUserData): Record<AttributeKey, number> {
+function resolveXpEventClasses(
+  ev: { sourceKey: string; characterClass?: CharacterClass; classes?: CharacterClass[] },
+  fallbackClass: CharacterClass
+): CharacterClass[] {
+  if (Array.isArray(ev.classes) && ev.classes.length > 0) {
+    return ev.classes;
+  }
+  if (ev.characterClass) {
+    return [ev.characterClass];
+  }
+  const key = ev.sourceKey.toLowerCase();
+  if (key.startsWith('task:cls-atleta-')) return ['Atleta'];
+  if (key.startsWith('task:cls-empreendedor-')) return ['Empreendedor'];
+  if (key.startsWith('task:cls-estudioso-')) return ['Estudioso'];
+  if (key.startsWith('task:cls-disciplinado-')) return ['Disciplinado'];
+  return [fallbackClass];
+}
+
+export function computeBaseAttributes(
+  user: ApiceUserData,
+  targetClass?: CharacterClass
+): Record<AttributeKey, number> {
   const result: Record<AttributeKey, number> = {
     Disciplina: 0,
     Saúde: 0,
@@ -462,15 +484,58 @@ export function computeAttributes(user: ApiceUserData): Record<AttributeKey, num
     Produtividade: 0,
   };
 
+  const activeCls = targetClass ?? user.profile.characterClass ?? 'Atleta';
+  // Legacy custom task events (without explicit class tag) stay with the user's primary legacy class ('Atleta' if Atleta presets exist)
+  const hasAtletaHistory = user.xpHistory.some((e) =>
+    e.sourceKey.toLowerCase().startsWith('task:cls-atleta-')
+  );
+  const legacyCustomFallback: CharacterClass = hasAtletaHistory
+    ? 'Atleta'
+    : user.profile.characterClass || 'Atleta';
+
   for (const ev of user.xpHistory) {
     if (ev.xp > 0 && ev.sourceKey.startsWith('task:') && result[ev.category] !== undefined) {
-      result[ev.category] += 1;
+      const evClasses = resolveXpEventClasses(ev, legacyCustomFallback);
+      if (evClasses.includes(activeCls)) {
+        result[ev.category] += 1;
+      }
     }
   }
 
   for (const key of ATTRIBUTE_KEYS) {
     result[key] = Math.min(999, result[key]);
   }
+  return result;
+}
+
+function applyAttributePctBonus(base: number, pct?: number): number {
+  if (!pct || pct <= 0 || base <= 0) return base;
+  return Math.min(999, Math.max(base + 1, Math.round(base * (1 + pct / 100))));
+}
+
+export function computeAttributes(
+  user: ApiceUserData,
+  targetClass?: CharacterClass
+): Record<AttributeKey, number> {
+  const activeCls = targetClass ?? user.profile.characterClass ?? 'Atleta';
+  const result = computeBaseAttributes(user, activeCls);
+
+  if (activeCls === 'Atleta' && user.equippedGloveId) {
+    const glove = getAtletaGloveById(user.equippedGloveId);
+    const atletaLevel = getClassLevelInfo(user.classXp?.Atleta ?? 0).level;
+    if (glove && atletaLevel >= glove.unlockLevel) {
+      result.Força = applyAttributePctBonus(result.Força, glove.forcaPct);
+      result.Conhecimento = applyAttributePctBonus(
+        result.Conhecimento,
+        glove.conhecimentoPct
+      );
+      result.Produtividade = applyAttributePctBonus(
+        result.Produtividade,
+        glove.produtividadePct
+      );
+    }
+  }
+
   return result;
 }
 

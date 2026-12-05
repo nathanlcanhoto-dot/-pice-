@@ -1,5 +1,6 @@
 import {
   ApiceUserData,
+  AtletaSkillId,
   AttributeKey,
   BossCounterattackEvent,
   BossId,
@@ -12,6 +13,58 @@ import {
   WeeklyBossDamageEvent,
   WeeklyBossState,
 } from '../types/apice';
+
+export const MAX_RPG_PP = 10;
+export const PP_PER_ATLETA_MISSION = 2;
+
+export interface AtletaSkillDef {
+  id: AtletaSkillId;
+  name: string;
+  unlockLevel: number;
+  power: number;
+  ppCost: number;
+  icon: string;
+}
+
+export const ATLETA_SKILLS: readonly AtletaSkillDef[] = [
+  {
+    id: 'soco_relampago',
+    name: 'Soco Relâmpago',
+    unlockLevel: 1,
+    power: 50,
+    ppCost: 1,
+    icon: '⚡',
+  },
+  {
+    id: 'sprint',
+    name: 'Sprint',
+    unlockLevel: 15,
+    power: 75,
+    ppCost: 1,
+    icon: '💨',
+  },
+  {
+    id: 'joelhada_voadora',
+    name: 'Joelhada Voadora',
+    unlockLevel: 30,
+    power: 95,
+    ppCost: 2,
+    icon: '🦵',
+  },
+  {
+    id: 'martelo_duplo',
+    name: 'Martelo Duplo',
+    unlockLevel: 50,
+    power: 130,
+    ppCost: 3,
+    icon: '🔨',
+  },
+] as const;
+
+export function getAtletaSkillById(skillId?: AtletaSkillId | null): AtletaSkillDef {
+  if (!skillId) return ATLETA_SKILLS[0];
+  return ATLETA_SKILLS.find((s) => s.id === skillId) ?? ATLETA_SKILLS[0];
+}
 
 export interface BossTemplate {
   id: BossId;
@@ -143,6 +196,17 @@ export function getPlayerBaseDamageForLevel(level: number): number {
   return 25 + (L - 1) * 3;
 }
 
+export function getPlayerAttackStat(level: number, forcaAttr: number): number {
+  const safeForca = Math.max(0, Math.floor(forcaAttr));
+  return getPlayerBaseDamageForLevel(level) + safeForca * 2;
+}
+
+export function getEnemyDefenseForLevel(level: number, isFinalBoss = false): number {
+  const L = clampRpgLevel(level);
+  const minionDef = 45 + (L - 1) * 1.5;
+  return isFinalBoss ? Math.round(minionDef * 1.15) : minionDef;
+}
+
 /**
  * Dano base do minion (~2.5x menor que o dano do player):
  * Lvl 1 = 10 | Lvl 20 = 33 | Lvl 50 = 69 | Lvl 99 = 128
@@ -193,19 +257,27 @@ export function getMinionSpeedForLevel(level: number): number {
   return 2 + Math.floor((L - 1) * 0.55);
 }
 
+export function getBossSpeedForLevel(level: number): number {
+  return Math.max(3, Math.round(getMinionSpeedForLevel(level) * 1.25));
+}
+
 /**
- * Decide quem começa a batalha pela Produtividade (velocidade):
- * - Produtividade > velocidade do minion => Player começa
- * - Produtividade < velocidade do minion => Minions começam
+ * Decide quem ataca primeiro pela velocidade (Produtividade vs velocidade do inimigo):
+ * - Produtividade > velocidade do inimigo => Player ataca primeiro
+ * - Produtividade < velocidade do inimigo => Inimigo ataca primeiro
  */
 export function resolveWaveTurnStarter(
   produtividade: number,
-  enemyLevel: number
+  enemyLevel: number,
+  explicitEnemySpeed?: number
 ): 'player' | 'enemies' {
   const safeProd = Math.max(0, Math.floor(produtividade));
-  const minionSpeed = getMinionSpeedForLevel(enemyLevel);
-  if (safeProd > minionSpeed) return 'player';
-  if (safeProd < minionSpeed) return 'enemies';
+  const enemySpeed =
+    typeof explicitEnemySpeed === 'number' && Number.isFinite(explicitEnemySpeed)
+      ? Math.max(0, Math.floor(explicitEnemySpeed))
+      : getMinionSpeedForLevel(enemyLevel);
+  if (safeProd > enemySpeed) return 'player';
+  if (safeProd < enemySpeed) return 'enemies';
   return Math.random() < 0.5 ? 'player' : 'enemies';
 }
 
@@ -536,6 +608,8 @@ export function createWeeklyBoss(
     waveStarter: starter,
     waveTurnPhase: starter,
     waveOpeningPending: starter === 'enemies',
+    marmitaUsedInBattle: false,
+    segundoFolegoUsedInBattle: false,
     status: 'active',
     damageByDate: {},
     visitDates: [todayISO],
@@ -549,6 +623,8 @@ export function calculateRpgMissionDamage(params: {
   classLevel?: number;
   forcaValue?: number;
   conhecimentoValue?: number;
+  skillPower?: number;
+  isFinalBoss?: boolean;
   atkPotionActive?: boolean;
   attrName: AttributeKey;
   attrValue: number;
@@ -569,15 +645,18 @@ export function calculateRpgMissionDamage(params: {
     mainClass === 'Todas' || mainClass === params.userClass;
 
   const classLevel = clampRpgLevel(params.classLevel ?? params.boss.enemyLevel ?? 1);
-  const baseLvlDmg = getPlayerBaseDamageForLevel(classLevel);
   const forca = Math.max(0, params.forcaValue ?? 0);
   const conhecimento = Math.max(0, params.conhecimentoValue ?? 0);
+  const playerAttack = getPlayerAttackStat(classLevel, forca);
+  const enemyLevel = clampRpgLevel(params.boss.enemyLevel ?? classLevel);
+  const enemyDefense = getEnemyDefenseForLevel(enemyLevel, Boolean(params.isFinalBoss));
+  const skillPower = Math.max(10, params.skillPower ?? 50);
 
   if (!isClassMatch) {
     return {
       id: `atk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       damage: 0,
-      swordDamage: baseLvlDmg,
+      swordDamage: playerAttack,
       attrName: params.attrName,
       attrValue: Math.max(0, params.attrValue),
       productivityPct: Math.max(0, params.productivityValue),
@@ -586,24 +665,27 @@ export function calculateRpgMissionDamage(params: {
       immune: true,
       isCrit: false,
       atkPotionUsed: false,
+      skillPower,
       missionTitle: params.missionTitle,
       timestamp: Date.now(),
     };
   }
 
-  // FORÇA: a cada 10 pontos de Força = +1 de dano no ataque do player
-  const forcaBonus = Math.floor(forca / 10);
   const atkBuffMultiplier = params.atkPotionActive ? 2 : 1;
 
-  // CONHECIMENTO: a cada 10 pontos = +0,5% de chance de crítico (2x o dano normal)
-  const critChancePct = Math.min(75, Math.floor(conhecimento / 10) * 0.5);
+  // CONHECIMENTO: a cada 10 pontos = +0,5% de chance de crítico (0,05% por ponto, 2x de dano)
+  const critChancePct = Math.min(75, Math.round(conhecimento * 0.05 * 100) / 100);
   const isCrit = critChancePct > 0 && Math.random() * 100 < critChancePct;
   const critMultiplier = isCrit ? 2 : 1;
 
   const classMultiplier = 1;
   const shieldMultiplier = isFinalChaos && !params.hasAllGuildClasses ? 0.5 : 1;
 
-  const rawDamage = (baseLvlDmg + forcaBonus) * atkBuffMultiplier * critMultiplier;
+  // Dano igual Pokémon: (Ataque do Atleta x Poder do Golpe / Defesa do Minion) * variação de 85% a 100%
+  const basePokemonDamage = (playerAttack * skillPower) / enemyDefense;
+  const varianceMultiplier = 0.85 + Math.random() * 0.15;
+  const rawDamage =
+    basePokemonDamage * varianceMultiplier * atkBuffMultiplier * critMultiplier;
   const finalDamage = Math.max(
     1,
     Math.round(rawDamage * classMultiplier * shieldMultiplier)
@@ -612,7 +694,7 @@ export function calculateRpgMissionDamage(params: {
   return {
     id: `atk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     damage: finalDamage,
-    swordDamage: baseLvlDmg + forcaBonus,
+    swordDamage: playerAttack,
     attrName: params.attrName,
     attrValue: Math.max(0, params.attrValue),
     productivityPct: Math.max(0, params.productivityValue),
@@ -621,6 +703,7 @@ export function calculateRpgMissionDamage(params: {
     immune: false,
     isCrit,
     atkPotionUsed: Boolean(params.atkPotionActive),
+    skillPower,
     missionTitle: params.missionTitle,
     timestamp: Date.now(),
   };
@@ -758,6 +841,8 @@ export function applyCampaignAttackDamage(
         waveStarter: nextStarter,
         waveTurnPhase: nextStarter,
         waveOpeningPending: nextStarter === 'enemies',
+        marmitaUsedInBattle: false,
+        segundoFolegoUsedInBattle: false,
         visitDates: Array.from(visitSet).sort(),
       },
       killedNames,
@@ -1054,7 +1139,7 @@ export function resolveBossCounterattackForToday(
       bossHealedHp: 0,
       protectedBySupremeHunter: hasSupremeHunter,
       message: lostByThreeDays
-        ? `${boss.bossEmoji} Você ficou ${totalMissed} dias sem fazer missões e foi derrotado! Use um Revive na Loja para voltar à batalha.`
+        ? `${boss.bossEmoji} Você ficou ${totalMissed} dias sem fazer missões e foi derrotado! Use um Segundo Fôlego na Loja para voltar à batalha.`
         : `${boss.bossEmoji} Você falhou ontem (${totalMissed}/3 dias) e levou -${playerHpLost} HP! Faça suas missões hoje para não perder.`,
       isNearEscape: totalMissed >= 2,
     },

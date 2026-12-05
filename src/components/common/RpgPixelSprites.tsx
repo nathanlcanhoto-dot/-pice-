@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { motion } from 'motion/react';
-import { BossId, CharacterClass, RpgTargetId } from '../../types/apice';
+import { AtletaSkillId, BossId, CharacterClass, RpgTargetId } from '../../types/apice';
+import { getAtletaGloveById } from '../../data/shopAndRewards';
 
 export type BattlefieldBiomeId =
   | 'meadow'
@@ -13,259 +14,603 @@ export type BattlefieldBiomeId =
   | 'volcano_ridge'
   | 'boss_citadel';
 
-const ROUND_BIOME_CYCLE: readonly BattlefieldBiomeId[] = [
-  'meadow',
-  'forest',
-  'sunset_canyon',
-  'autumn_grove',
-  'crystal_cavern',
-  'snow_peaks',
-  'night_ruins',
-  'volcano_ridge',
-];
-
 export function getBiomeForRound(
-  roundIndex: number,
+  _roundIndex: number,
   isFinalBoss: boolean
 ): BattlefieldBiomeId {
-  if (isFinalBoss) return 'boss_citadel';
-  const idx = Math.max(0, Math.floor(roundIndex)) % ROUND_BIOME_CYCLE.length;
-  return ROUND_BIOME_CYCLE[idx];
+  return isFinalBoss ? 'boss_citadel' : 'meadow';
 }
 
-interface BiomeTheme {
-  skyTop: string;
-  skyMid: string;
-  skyBottom: string;
-  hillBack: string;
-  hillFront: string;
-  horizonStrip: string;
-  horizonHighlight: string;
-  groundBase: string;
-  groundTop: string;
-  groundTile: string;
-  groundDeep: string;
-  pathColor: string;
-  ambientGlow: string;
-  borderTint: string;
-  detailType:
-    | 'meadow'
-    | 'forest'
-    | 'canyon'
-    | 'autumn'
-    | 'crystal'
-    | 'snow'
-    | 'night'
-    | 'volcano'
-    | 'citadel';
-}
+const CROWD_FLASH_DOTS = [
+  { x: 26, y: 30, r: 1.4, color: '#FEF08A' },
+  { x: 64, y: 24, r: 1.8, color: '#FFFFFF' },
+  { x: 98, y: 34, r: 1.2, color: '#E2E8F0' },
+  { x: 132, y: 22, r: 1.5, color: '#FEF08A' },
+  { x: 194, y: 26, r: 1.6, color: '#FFFFFF' },
+  { x: 228, y: 35, r: 1.3, color: '#FEF08A' },
+  { x: 262, y: 23, r: 1.8, color: '#FFFFFF' },
+  { x: 294, y: 32, r: 1.4, color: '#E2E8F0' },
+] as const;
 
-const BIOME_THEMES: Record<BattlefieldBiomeId, BiomeTheme> = {
-  meadow: {
-    skyTop: '#4A9DF5',
-    skyMid: '#89C8FF',
-    skyBottom: '#D6EEFF',
-    hillBack: '#68B076',
-    hillFront: '#539B62',
-    horizonStrip: '#2A7234',
-    horizonHighlight: '#3A9442',
-    groundBase: '#48AB44',
-    groundTop: '#63CD5B',
-    groundTile: '#55BC4E',
-    groundDeep: '#368733',
-    pathColor: '#8CA752',
-    ambientGlow: 'rgba(254, 240, 138, 0.14)',
-    borderTint: 'border-[#255294]',
-    detailType: 'meadow',
+const CLASS_ARENA_PALETTES: Record<
+  CharacterClass,
+  {
+    bgTop: string;
+    bgBottom: string;
+    floorMain: string;
+    floorEdge: string;
+    accentLine: string;
+    border: string;
+  }
+> = {
+  Atleta: {
+    bgTop: '#0B0E14',
+    bgBottom: '#151923',
+    floorMain: '#2A303C',
+    floorEdge: '#1B2029',
+    accentLine: '#EF4444',
+    border: 'border-[#2D3545]',
   },
-  forest: {
-    skyTop: '#1A4B45',
-    skyMid: '#2B6E5C',
-    skyBottom: '#5FA881',
-    hillBack: '#1B523F',
-    hillFront: '#144030',
-    horizonStrip: '#0F3325',
-    horizonHighlight: '#1D593F',
-    groundBase: '#276B3C',
-    groundTop: '#35854D',
-    groundTile: '#2F7945',
-    groundDeep: '#1B4E2A',
-    pathColor: '#5B7042',
-    ambientGlow: 'rgba(134, 239, 172, 0.16)',
-    borderTint: 'border-emerald-700/80',
-    detailType: 'forest',
+  Empreendedor: {
+    bgTop: '#0B1220',
+    bgBottom: '#142033',
+    floorMain: '#1E293B',
+    floorEdge: '#111827',
+    accentLine: '#F59E0B',
+    border: 'border-amber-700/60',
   },
-  sunset_canyon: {
-    skyTop: '#7C2D12',
-    skyMid: '#EA580C',
-    skyBottom: '#FDE047',
-    hillBack: '#B45309',
-    hillFront: '#9A3412',
-    horizonStrip: '#7C2D12',
-    horizonHighlight: '#C2410C',
-    groundBase: '#D97706',
-    groundTop: '#F59E0B',
-    groundTile: '#EAB308',
-    groundDeep: '#92400E',
-    pathColor: '#B45309',
-    ambientGlow: 'rgba(251, 146, 60, 0.2)',
-    borderTint: 'border-amber-600/80',
-    detailType: 'canyon',
+  Estudioso: {
+    bgTop: '#0E0B1E',
+    bgBottom: '#191436',
+    floorMain: '#251E47',
+    floorEdge: '#15112B',
+    accentLine: '#A855F7',
+    border: 'border-purple-700/60',
   },
-  autumn_grove: {
-    skyTop: '#4C1D95',
-    skyMid: '#BE185D',
-    skyBottom: '#FDBA74',
-    hillBack: '#7C2D12',
-    hillFront: '#5B21B6',
-    horizonStrip: '#78350F',
-    horizonHighlight: '#B45309',
-    groundBase: '#65833B',
-    groundTop: '#84A34C',
-    groundTile: '#759344',
-    groundDeep: '#4B632B',
-    pathColor: '#B45309',
-    ambientGlow: 'rgba(253, 186, 116, 0.16)',
-    borderTint: 'border-orange-500/75',
-    detailType: 'autumn',
-  },
-  crystal_cavern: {
-    skyTop: '#0B0F29',
-    skyMid: '#1E1B4B',
-    skyBottom: '#312E81',
-    hillBack: '#1E293B',
-    hillFront: '#0F172A',
-    horizonStrip: '#1E1B4B',
-    horizonHighlight: '#3730A3',
-    groundBase: '#1E293B',
-    groundTop: '#334155',
-    groundTile: '#273549',
-    groundDeep: '#0F172A',
-    pathColor: '#3B4A66',
-    ambientGlow: 'rgba(56, 189, 248, 0.2)',
-    borderTint: 'border-cyan-500/70',
-    detailType: 'crystal',
-  },
-  snow_peaks: {
-    skyTop: '#1E3A8A',
-    skyMid: '#60A5FA',
-    skyBottom: '#E0F2FE',
-    hillBack: '#94A3B8',
-    hillFront: '#64748B',
-    horizonStrip: '#334155',
-    horizonHighlight: '#475569',
-    groundBase: '#CFE6F7',
-    groundTop: '#F0F9FF',
-    groundTile: '#DCEEFB',
-    groundDeep: '#93C5FD',
-    pathColor: '#94B8D8',
-    ambientGlow: 'rgba(186, 230, 253, 0.2)',
-    borderTint: 'border-sky-400/80',
-    detailType: 'snow',
-  },
-  night_ruins: {
-    skyTop: '#060B1E',
-    skyMid: '#0F172A',
-    skyBottom: '#1E293B',
-    hillBack: '#162033',
-    hillFront: '#0D1526',
-    horizonStrip: '#1B2D2A',
-    horizonHighlight: '#27403B',
-    groundBase: '#27383B',
-    groundTop: '#364E52',
-    groundTile: '#2F4347',
-    groundDeep: '#1A2629',
-    pathColor: '#475569',
-    ambientGlow: 'rgba(147, 197, 253, 0.14)',
-    borderTint: 'border-indigo-500/75',
-    detailType: 'night',
-  },
-  volcano_ridge: {
-    skyTop: '#1F060B',
-    skyMid: '#7F1D1D',
-    skyBottom: '#EA580C',
-    hillBack: '#450A0A',
-    hillFront: '#2A0808',
-    horizonStrip: '#451A03',
-    horizonHighlight: '#9A3412',
-    groundBase: '#292524',
-    groundTop: '#44403C',
-    groundTile: '#36322E',
-    groundDeep: '#1C1917',
-    pathColor: '#7C2D12',
-    ambientGlow: 'rgba(239, 68, 68, 0.22)',
-    borderTint: 'border-red-600/80',
-    detailType: 'volcano',
-  },
-  boss_citadel: {
-    skyTop: '#120524',
-    skyMid: '#3B0764',
-    skyBottom: '#9F1239',
-    hillBack: '#2E1065',
-    hillFront: '#1E1B4B',
-    horizonStrip: '#18181B',
-    horizonHighlight: '#4C1D95',
-    groundBase: '#1F1A2E',
-    groundTop: '#312A4A',
-    groundTile: '#28213D',
-    groundDeep: '#110D1C',
-    pathColor: '#581C87',
-    ambientGlow: 'rgba(232, 121, 249, 0.22)',
-    borderTint: 'border-purple-500/85',
-    detailType: 'citadel',
+  Disciplinado: {
+    bgTop: '#081326',
+    bgBottom: '#10213D',
+    floorMain: '#1A3054',
+    floorEdge: '#0E1C33',
+    accentLine: '#3B82F6',
+    border: 'border-blue-700/60',
   },
 };
 
+const AtletaOctagonRingScene: React.FC = () => (
+  <svg
+    viewBox="0 0 320 160"
+    preserveAspectRatio="none"
+    aria-hidden="true"
+    className="pointer-events-none absolute inset-0 h-full w-full"
+  >
+    <rect width="320" height="160" fill="#0B0E14" />
+
+    {/* Plateia escura */}
+    <path
+      d="M0,48 L0,28 Q22,22 44,28 Q70,20 96,29 Q124,21 150,28 Q178,21 206,29 Q236,20 264,28 Q292,22 320,28 L320,48 Z"
+      fill="#131720"
+    />
+    <rect x="0" y="42" width="320" height="22" fill="#10141C" />
+
+    {/* Pontinhos de flash na plateia */}
+    {CROWD_FLASH_DOTS.map((dot, idx) => (
+      <circle
+        key={idx}
+        cx={dot.x}
+        cy={dot.y}
+        r={dot.r}
+        fill={dot.color}
+        opacity={0.85}
+      />
+    ))}
+
+    {/* Luz suave de cima */}
+    <polygon points="88,0 232,0 282,118 38,118" fill="#FFFFFF" opacity="0.06" />
+    <rect x="114" y="0" width="92" height="5" rx="2" fill="#E2E8F0" opacity="0.35" />
+
+    {/* Grade preta simples do octógono */}
+    <g stroke="#05070B" strokeWidth="2.5">
+      <line x1="22" y1="30" x2="22" y2="96" stroke="#1E2430" strokeWidth="4" />
+      <line x1="94" y1="24" x2="94" y2="86" stroke="#1E2430" strokeWidth="3.5" />
+      <line x1="226" y1="24" x2="226" y2="86" stroke="#1E2430" strokeWidth="3.5" />
+      <line x1="298" y1="30" x2="298" y2="96" stroke="#1E2430" strokeWidth="4" />
+
+      <polyline
+        points="0,34 22,30 94,24 226,24 298,30 320,34"
+        fill="none"
+        stroke="#07090E"
+        strokeWidth="3"
+      />
+      <polyline
+        points="0,96 22,92 94,86 226,86 298,92 320,96"
+        fill="none"
+        stroke="#07090E"
+        strokeWidth="3"
+      />
+
+      <line x1="0" y1="48" x2="320" y2="48" stroke="#080B10" strokeWidth="1.2" opacity="0.85" />
+      <line x1="0" y1="62" x2="320" y2="62" stroke="#080B10" strokeWidth="1.2" opacity="0.85" />
+      <line x1="0" y1="76" x2="320" y2="76" stroke="#080B10" strokeWidth="1.2" opacity="0.85" />
+      <line x1="40" y1="29" x2="58" y2="90" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+      <line x1="58" y1="29" x2="40" y2="90" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+      <line x1="120" y1="24" x2="140" y2="86" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+      <line x1="140" y1="24" x2="120" y2="86" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+      <line x1="180" y1="24" x2="200" y2="86" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+      <line x1="200" y1="24" x2="180" y2="86" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+      <line x1="260" y1="29" x2="278" y2="90" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+      <line x1="278" y1="29" x2="260" y2="90" stroke="#080B10" strokeWidth="1.1" opacity="0.7" />
+    </g>
+
+    {/* Chão cinza escuro do ringue / octógono */}
+    <polygon points="0,95 22,90 94,86 226,86 298,90 320,95 320,160 0,160" fill="#2A303C" />
+    <rect x="0" y="148" width="320" height="12" fill="#181C24" />
+    <line x1="0" y1="148" x2="320" y2="148" stroke="#11151C" strokeWidth="2" />
+
+    <polygon
+      points="36,102 98,94 222,94 284,102 298,138 222,144 98,144 22,138"
+      fill="#323946"
+      stroke="#1F242E"
+      strokeWidth="2"
+    />
+
+    {/* Logo de luva vermelha no centro */}
+    <g transform="translate(160, 120)">
+      <ellipse cx="0" cy="0" rx="22" ry="12" fill="#232833" stroke="#EF4444" strokeWidth="1.5" />
+      <g transform="translate(-10, -8)">
+        <rect x="3" y="2" width="14" height="9" rx="4" fill="#DC2626" stroke="#111827" strokeWidth="1.2" />
+        <rect x="1" y="5" width="5" height="5" rx="2" fill="#EF4444" stroke="#111827" strokeWidth="1.1" />
+        <rect x="5" y="11" width="10" height="3.5" rx="1" fill="#991B1B" stroke="#111827" strokeWidth="1" />
+      </g>
+    </g>
+  </svg>
+);
+
 export const BattlefieldPixelScene: React.FC<{
   biome?: BattlefieldBiomeId;
+  characterClass?: CharacterClass;
   children: React.ReactNode;
   className?: string;
-}> = ({ biome = 'meadow', children, className = '' }) => {
-  const theme = BIOME_THEMES[biome] ?? BIOME_THEMES.meadow;
-  const gradId = `rpgSky-${biome}`;
+}> = ({ characterClass = 'Atleta', children, className = '' }) => {
+  const palette = CLASS_ARENA_PALETTES[characterClass] ?? CLASS_ARENA_PALETTES.Atleta;
 
   return (
     <div
-      className={`relative overflow-hidden rounded-xl border-2 ${theme.borderTint} bg-[#091326] shadow-[inset_0_0_24px_rgba(0,0,0,0.35)] ${className}`}
+      className={`relative overflow-hidden rounded-xl border ${palette.border} bg-[#0B0E14] ${className}`}
     >
+      {characterClass === 'Atleta' ? (
+        <AtletaOctagonRingScene />
+      ) : (
+        <svg
+          viewBox="0 0 320 160"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        >
+          <rect width="320" height="92" fill={palette.bgTop} />
+          <rect x="0" y="64" width="320" height="28" fill={palette.bgBottom} />
+          <rect x="0" y="92" width="320" height="68" fill={palette.floorMain} />
+          <rect x="0" y="148" width="320" height="12" fill={palette.floorEdge} />
+          <line x1="0" y1="92" x2="320" y2="92" stroke={palette.accentLine} strokeWidth="2" />
+        </svg>
+      )}
+
+      <div className="relative z-10 h-full w-full">{children}</div>
+    </div>
+  );
+};
+
+export const PixelHeroSprite: React.FC<{
+  avatarUrl?: string;
+  userName: string;
+  characterClass: CharacterClass;
+  equippedGloveId?: string | null;
+  isAttacking: boolean;
+  isHit?: boolean;
+  activeSkillId?: AtletaSkillId | null;
+  isRunning?: boolean;
+  facing?: 'left' | 'right';
+}> = ({
+  userName,
+  characterClass,
+  equippedGloveId = null,
+  isAttacking,
+  isHit = false,
+  activeSkillId = null,
+  facing = 'right',
+}) => {
+  const activeGlove =
+    characterClass === 'Atleta' ? getAtletaGloveById(equippedGloveId) : null;
+  const isHammerPose = isAttacking && activeSkillId === 'martelo_duplo';
+  const isKneePose = isAttacking && activeSkillId === 'joelhada_voadora';
+  const isPunchPose = isAttacking && activeSkillId === 'soco_relampago';
+  const isSprintPose = isAttacking && activeSkillId === 'sprint';
+
+  return (
+    <div className="relative flex flex-col items-center">
       <svg
-        viewBox="0 0 320 180"
-        preserveAspectRatio="none"
-        shapeRendering="crispEdges"
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full pixelated"
+        viewBox="0 0 64 64"
+        role="img"
+        aria-label={`Lutador Atleta ${userName}`}
+        className={`w-[72px] h-[72px] sm:w-[86px] sm:h-[86px] overflow-visible ${
+          facing === 'left' ? '-scale-x-100' : ''
+        }`}
+        style={
+          isHit
+            ? { filter: 'brightness(1.3) sepia(0.75) hue-rotate(-40deg) saturate(4)' }
+            : undefined
+        }
       >
-        <defs>
-          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={theme.skyTop} />
-            <stop offset="55%" stopColor={theme.skyMid} />
-            <stop offset="100%" stopColor={theme.skyBottom} />
-          </linearGradient>
-        </defs>
+        {/* Sombra no chão do ringue */}
+        <ellipse cx="30" cy="59.5" rx="18" ry="3.2" fill="#090C12" opacity="0.58" />
 
-        <rect width="320" height="180" fill={`url(#${gradId})`} />
-
-        {theme.detailType === 'meadow' && (
-          <g opacity="0.35">
-            <rect x="40" y="45" width="24" height="24" fill="#FFFFFF" rx="4" />
-            <rect x="180" y="30" width="36" height="18" fill="#FFFFFF" rx="4" />
+        {/* Corpo em base boxe (saltitando devagar no idle: sobe/desce suave) */}
+        <motion.g
+          style={{ transformOrigin: '30px 58px' }}
+          animate={
+            !isAttacking && !isHit
+              ? {
+                  y: [0, -3.4, 0, -2.6, 0],
+                  x: [0, 1.3, 0, -1.1, 0],
+                  scaleY: [0.95, 1.045, 0.95, 1.035, 0.95],
+                  scaleX: [1.04, 0.965, 1.04, 0.975, 1.04],
+                }
+              : { y: 0, x: 0, scaleY: 1, scaleX: 1 }
+          }
+          transition={
+            !isAttacking && !isHit
+              ? { duration: 2.6, repeat: Infinity, ease: 'easeInOut' }
+              : { duration: 0.08 }
+          }
+        >
+          {/* PERNA DE TRÁS FIRME (esquerda) */}
+          <g>
+            {/* Coxa/panturrilha traseira com contorno atlético */}
+            <path
+              d="M17,42 L23,42 L20.5,53 L15,53 Z"
+              fill="#E5B087"
+              stroke="#0F172A"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+            <path d="M17,44 L19.5,48" stroke="#C88D63" strokeWidth="1.2" strokeLinecap="round" />
+            {/* Tênis branco traseiro com detalhe cinza e cadarço */}
+            <path
+              d="M13,52 L21.5,52 L24.5,56.5 L24,58.5 L12.5,58.5 Z"
+              fill="#F8FAFC"
+              stroke="#0F172A"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+            {/* Solado cinza */}
+            <rect x="12.5" y="56.5" width="11.5" height="2" rx="0.6" fill="#94A3B8" />
+            {/* Detalhe lateral cinza + cadarço */}
+            <path d="M15,55.5 L20,54" stroke="#64748B" strokeWidth="1.3" strokeLinecap="round" />
+            <line x1="18.2" y1="52.6" x2="20" y2="53.5" stroke="#475569" strokeWidth="1" />
+            <line x1="19.5" y1="53.6" x2="21.3" y2="54.5" stroke="#475569" strokeWidth="1" />
           </g>
-        )}
 
-        <path
-          d="M0,90 Q80,75 160,88 T320,85 L320,115 L0,115 Z"
-          fill={theme.hillBack}
-        />
-        <path
-          d="M0,105 Q110,95 220,108 T320,102 L320,135 L0,135 Z"
-          fill={theme.hillFront}
-        />
-        <rect x="0" y="132" width="320" height="48" fill={theme.groundBase} />
-        <rect x="0" y="132" width="320" height="8" fill={theme.groundTop} />
-        <path d="M0,132 L320,132" stroke={theme.horizonHighlight} strokeWidth="2" />
+          {/* PERNA DA FRENTE FLEXIONADA (eleva na Joelhada Voadora) */}
+          <motion.g
+            animate={
+              isKneePose
+                ? { y: [0, -10, -11, 0], x: [0, 4, 5, 0], rotate: [0, -18, -20, 0] }
+                : isSprintPose
+                ? { x: [0, 4, -2, 0] }
+                : { x: 0, y: 0, rotate: 0 }
+            }
+            transition={{ duration: 0.72 }}
+            style={{ originX: '34px', originY: '42px' }}
+          >
+            <path
+              d="M32.5,41.5 L39,41.5 L42.5,47.5 L41,53 L35.5,53 L36.5,47.5 Z"
+              fill="#F1C29B"
+              stroke="#0F172A"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+            {/* Tênis branco dianteiro com detalhe cinza e cadarço */}
+            <path
+              d="M35,52.5 L43,52.5 L46.5,56.8 L46,59 L34.5,59 Z"
+              fill="#FFFFFF"
+              stroke="#0F172A"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+            {/* Solado cinza */}
+            <rect x="34.5" y="57" width="11.5" height="2" rx="0.6" fill="#94A3B8" />
+            {/* Faixa lateral cinza */}
+            <path d="M36.5,56 L42.5,54.5" stroke="#64748B" strokeWidth="1.4" strokeLinecap="round" />
+            {/* Cadarço */}
+            <line x1="40.2" y1="53" x2="42.2" y2="53.9" stroke="#475569" strokeWidth="1" />
+            <line x1="41.4" y1="54.1" x2="43.4" y2="55" stroke="#475569" strokeWidth="1" />
+          </motion.g>
+
+          {/* SHORT PRETO COM CINTO / CÓS DEFINIDO */}
+          <g>
+            <path
+              d="M19,35.5 L38,35.5 L41.5,44.5 L32,44.5 L29,40.5 L25.5,44.5 L15.5,44.5 Z"
+              fill="#0E1117"
+              stroke="#0F172A"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            {/* Sombra da dobra do short */}
+            <path d="M20,38.5 L24,43.5" stroke="#1E2430" strokeWidth="1.3" strokeLinecap="round" />
+            <path d="M34,38.5 L37.5,43.5" stroke="#1E2430" strokeWidth="1.3" strokeLinecap="round" />
+            {/* Cinto / cós do short com fivela discreta */}
+            <rect x="19" y="34.5" width="19" height="3.2" rx="0.8" fill="#1E2430" stroke="#090C12" strokeWidth="1.2" />
+            <rect x="28" y="34.5" width="4.2" height="3.2" rx="0.6" fill="#475569" stroke="#090C12" strokeWidth="1" />
+          </g>
+
+          {/* TRONCO ATLÉTICO + CAMISETA PRETA COM SOMBRA E DOBRA */}
+          <g>
+            {/* Ombros largos em leve rotação lateral de boxe */}
+            <path
+              d="M17.5,21 C20,18.5 34.5,18.5 38.5,21.5 L41.5,26.5 L37.5,28 L37.5,35 L19.5,35 L19.5,28 L15.5,26.5 Z"
+              fill="#171A21"
+              stroke="#090C12"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            {/* Sombra lateral do torso atlético */}
+            <path
+              d="M19.5,22 L23.5,22 L22.5,34.5 L19.5,34.5 Z"
+              fill="#0E1117"
+            />
+            {/* Dobras naturais da camiseta preta */}
+            <path
+              d="M25,25 Q29,26.5 33.5,24.8"
+              fill="none"
+              stroke="#282E3B"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+            <path
+              d="M24,30 Q28.5,31.5 34.5,29.5"
+              fill="none"
+              stroke="#282E3B"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+            {/* Gola da camiseta */}
+            <path d="M24.5,19.2 Q28.5,22 32.5,19.4" fill="none" stroke="#2D3442" strokeWidth="1.3" />
+          </g>
+
+          {/* BRAÇO DA FRENTE (ESQUERDO NA TELA / OMBRO + MÚSCULO LEVE) E LUVA DIANTEIRA ALTA */}
+          <motion.g
+            animate={
+              isHammerPose
+                ? { y: [0, -13, -13, 5, 0], x: [0, 6, 6, 9, 0] }
+                : isPunchPose
+                ? { x: [0, 12, 13, 0], y: [0, -2, -2, 0] }
+                : { x: 0, y: 0 }
+            }
+            transition={{ duration: 0.72 }}
+          >
+            {/* Bíceps / antebraço com contorno muscular leve */}
+            <path
+              d="M35.5,22.5 Q39.5,24.5 38.5,29.5 L42.5,24.5 L45,26 L40,33 Q36,33.5 34.5,29.5 Z"
+              fill="#F1C29B"
+              stroke="#0F172A"
+              strokeWidth="1.4"
+              strokeLinejoin="round"
+            />
+            {/* Traço sutil do músculo do braço */}
+            <path d="M36.8,26.5 Q38.2,27.5 39.2,26.8" fill="none" stroke="#C88D63" strokeWidth="1" strokeLinecap="round" />
+
+            {/* Mão livre OU Luva de boxe equipada (mão da frente em guarda alta) */}
+            {activeGlove ? (
+              <g transform="translate(38, 14.5)">
+                <rect
+                  x="0.5"
+                  y="7.5"
+                  width="7.5"
+                  height="4"
+                  rx="1.2"
+                  fill={activeGlove.cuffHex}
+                  stroke="#0F172A"
+                  strokeWidth="1.3"
+                />
+                {activeGlove.isGold && (
+                  <rect x="1.8" y="8.8" width="5" height="1.4" rx="0.6" fill="#FEF08A" />
+                )}
+                <path
+                  d="M0,3.5 C0,0.5 3,0 6.5,0 C10,0 12.2,2 12.2,5.2 C12.2,8 9.8,9.2 6.5,9.2 L1.2,9.2 C0.4,9.2 0,8.2 0,7 Z"
+                  fill={activeGlove.colorHex}
+                  stroke="#0F172A"
+                  strokeWidth="1.5"
+                />
+                <rect
+                  x="-1.5"
+                  y="4.2"
+                  width="4"
+                  height="4.2"
+                  rx="1.8"
+                  fill={activeGlove.shadeHex}
+                  stroke="#0F172A"
+                  strokeWidth="1.2"
+                />
+                <path
+                  d="M2,7.5 L10,7.5"
+                  stroke={activeGlove.shadeHex}
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M3.5,5.2 L9.2,5.2"
+                  stroke={activeGlove.isMatte ? activeGlove.accentHex : activeGlove.cuffHex}
+                  strokeWidth="0.9"
+                  strokeDasharray="1.5 1.2"
+                />
+                <ellipse
+                  cx="6.2"
+                  cy="2.3"
+                  rx="3.2"
+                  ry="1.1"
+                  fill={activeGlove.isGold ? '#FEF9C3' : '#FFFFFF'}
+                  opacity={activeGlove.isMatte ? 0.16 : activeGlove.isGold ? 0.92 : 0.68}
+                />
+              </g>
+            ) : (
+              <g transform="translate(38.5, 16)">
+                {/* Punho fechado livre (sem luva) */}
+                <rect
+                  x="1"
+                  y="6"
+                  width="5.2"
+                  height="3.6"
+                  rx="1.2"
+                  fill="#E5B087"
+                  stroke="#0F172A"
+                  strokeWidth="1.2"
+                />
+                <path
+                  d="M0.5,2.4 C0.5,0.6 2.2,0 5,0 C7.5,0 9,1.3 9,3.6 C9,5.8 7.5,6.8 5,6.8 L1.4,6.8 C0.7,6.8 0.5,6 0.5,5 Z"
+                  fill="#F1C29B"
+                  stroke="#0F172A"
+                  strokeWidth="1.4"
+                />
+                {/* Dedos cerrados + polegar */}
+                <line x1="3.6" y1="1.6" x2="3.6" y2="5.2" stroke="#C88D63" strokeWidth="1" strokeLinecap="round" />
+                <line x1="5.8" y1="1.6" x2="5.8" y2="5.2" stroke="#C88D63" strokeWidth="1" strokeLinecap="round" />
+                <rect
+                  x="0"
+                  y="3.8"
+                  width="4.2"
+                  height="2.5"
+                  rx="1.1"
+                  fill="#E5B087"
+                  stroke="#0F172A"
+                  strokeWidth="1.1"
+                />
+              </g>
+            )}
+          </motion.g>
+
+          {/* CABEÇA - ROSTO COM CARA DE LUTADOR, QUEIXO ABAIXADO E OLHAR FOCADO */}
+          <g>
+            {/* Pescoço atlético */}
+            <rect x="25.5" y="16" width="6.5" height="4" fill="#E5B087" stroke="#0F172A" strokeWidth="1.2" />
+            {/* Cabeça (levemente inclinada / queixo abaixado de boxeador) */}
+            <path
+              d="M22.5,8.5 C22.5,5.5 25.5,4.2 29.5,4.2 C33.8,4.2 36.2,6.5 36.2,10.5 C36.2,14.2 34.2,17.2 30.5,17.6 C27,17.9 23.5,16 22.5,13.5 Z"
+              fill="#F1C29B"
+              stroke="#0F172A"
+              strokeWidth="1.5"
+            />
+            {/* Orelha */}
+            <ellipse cx="22.8" cy="12" rx="1.5" ry="2.2" fill="#E5B087" stroke="#0F172A" strokeWidth="1.2" />
+            {/* Sombra abaixo do maxilar */}
+            <path d="M25.5,16 Q29.5,17.2 33.5,15.5" fill="none" stroke="#C88D63" strokeWidth="1.2" strokeLinecap="round" />
+
+            {/* Cabelo curto escuro estilizado */}
+            <path
+              d="M21.8,11 C21.4,6 24.5,3.2 29.5,3.2 C34,3.2 36.8,5.2 37.2,8.5 C34.5,7 31,6.5 26.8,7.6 C25,8.2 23.8,9.5 22.5,11 Z"
+              fill="#111827"
+              stroke="#090C12"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+            {/* Mecha frontal sutil */}
+            <path d="M31.5,5.2 L35,6.8" stroke="#1E293B" strokeWidth="1.2" strokeLinecap="round" />
+
+            {/* Sobrancelha marcada e franzida (cara séria de lutador) */}
+            <path d="M28.2,9.8 L32,10.6" stroke="#0F172A" strokeWidth="1.5" strokeLinecap="round" />
+            <path d="M33.2,10.5 L35.8,9.7" stroke="#0F172A" strokeWidth="1.5" strokeLinecap="round" />
+
+            {/* Olhar focado e sério */}
+            <rect x="28.8" y="10.9" width="2.8" height="1.8" rx="0.7" fill="#FFFFFF" />
+            <circle cx="30.5" cy="11.8" r="0.95" fill="#0F172A" />
+            <rect x="33.4" y="10.9" width="2.5" height="1.8" rx="0.7" fill="#FFFFFF" />
+            <circle cx="34.9" cy="11.8" r="0.9" fill="#0F172A" />
+
+            {/* Nariz definido */}
+            <path d="M32.8,11.6 L33.6,13.4 L32.2,13.6" fill="none" stroke="#B77B54" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+
+            {/* Boca fechada com determinação */}
+            <path d="M29.8,15.2 L33.2,14.9" stroke="#7C4430" strokeWidth="1.3" strokeLinecap="round" />
+          </g>
+
+          {/* BRAÇO TRASEIRO (DIREITO NA GUARDA ALTA NA FRENTE DO QUEIXO) */}
+          <motion.g
+            animate={
+              isHammerPose
+                ? { y: [0, -13, -13, 5, 0], x: [0, 2, 2, 5, 0] }
+                : isPunchPose
+                ? { x: [0, -2, 0] }
+                : { x: 0, y: 0 }
+            }
+            transition={{ duration: 0.72 }}
+          >
+            {/* Antebraço musculoso levantado */}
+            <path
+              d="M17.5,24 L21.5,24.5 L24,29.5 L29.5,24 L32.5,25.5 L25,33.5 Q20,33.5 18,28.5 Z"
+              fill="#E5B087"
+              stroke="#0F172A"
+              strokeWidth="1.4"
+              strokeLinejoin="round"
+            />
+            {/* Mão livre OU Luva de boxe na altura do rosto/queixo */}
+            {activeGlove ? (
+              <g transform="translate(26.5, 14)">
+                <rect
+                  x="0.5"
+                  y="7.8"
+                  width="7.5"
+                  height="4"
+                  rx="1.2"
+                  fill={activeGlove.cuffHex}
+                  stroke="#0F172A"
+                  strokeWidth="1.3"
+                />
+                <path
+                  d="M0,3.8 C0,0.8 3,0 6.5,0 C9.8,0 12,2.1 12,5.2 C12,8.1 9.6,9.2 6.5,9.2 L1.2,9.2 C0.4,9.2 0,8.2 0,7 Z"
+                  fill={activeGlove.shadeHex}
+                  stroke="#0F172A"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M3,5.2 L8.8,5.2"
+                  stroke={activeGlove.isMatte ? activeGlove.accentHex : activeGlove.cuffHex}
+                  strokeWidth="0.9"
+                  strokeDasharray="1.5 1.2"
+                />
+                <ellipse
+                  cx="6"
+                  cy="2.3"
+                  rx="3"
+                  ry="1.1"
+                  fill={activeGlove.isGold ? '#FEF9C3' : '#FFFFFF'}
+                  opacity={activeGlove.isMatte ? 0.14 : activeGlove.isGold ? 0.88 : 0.6}
+                />
+              </g>
+            ) : (
+              <g transform="translate(27, 15.5)">
+                {/* Punho fechado livre traseiro (sem luva) */}
+                <rect
+                  x="1"
+                  y="6.2"
+                  width="5"
+                  height="3.6"
+                  rx="1.2"
+                  fill="#C88D63"
+                  stroke="#0F172A"
+                  strokeWidth="1.2"
+                />
+                <path
+                  d="M0.5,2.5 C0.5,0.6 2.2,0 5,0 C7.5,0 8.8,1.3 8.8,3.6 C8.8,5.8 7.3,6.8 5,6.8 L1.4,6.8 C0.7,6.8 0.5,6 0.5,5 Z"
+                  fill="#E5B087"
+                  stroke="#0F172A"
+                  strokeWidth="1.4"
+                />
+                <line x1="3.5" y1="1.6" x2="3.5" y2="5.2" stroke="#B77B54" strokeWidth="1" strokeLinecap="round" />
+                <line x1="5.6" y1="1.6" x2="5.6" y2="5.2" stroke="#B77B54" strokeWidth="1" strokeLinecap="round" />
+              </g>
+            )}
+          </motion.g>
+        </motion.g>
       </svg>
-
-      <div className="absolute inset-0 z-10">{children}</div>
     </div>
   );
 };
@@ -283,113 +628,95 @@ export const PixelBossSprite: React.FC<{
   isHit,
   defeated,
   facing = 'left',
-  sizeClass = 'w-14 h-14 sm:w-20 sm:h-20',
+  sizeClass = 'w-16 h-16 sm:w-20 sm:h-20',
 }) => {
-  const renderMonsterPixels = () => {
+  const palette = (() => {
     switch (bossId) {
       case 'distracao':
-        return (
-          <g>
-            <rect x="3" y="7" width="2" height="2" fill="#38BDF8" />
-            <rect x="25" y="6" width="2" height="2" fill="#E879F9" />
-            <rect x="2" y="19" width="2" height="2" fill="#FACC15" />
-            <rect x="8" y="4" width="14" height="2" fill="#140E26" />
-            <rect x="6" y="6" width="18" height="16" fill="#140E26" />
-            <rect x="8" y="22" width="14" height="3" fill="#140E26" />
-            <rect x="8" y="6" width="14" height="16" fill="#5B21B6" />
-            <rect x="9" y="7" width="11" height="13" fill="#7C3AED" />
-            <rect x="11" y="8" width="7" height="5" fill="#A78BFA" />
-            <rect x="10" y="10" width="3" height="3" fill="#FFFFFF" />
-            <rect x="12" y="11" width="1" height="2" fill="#06B6D4" />
-            <rect x="16" y="9" width="4" height="4" fill="#FFFFFF" />
-            <rect x="18" y="10" width="2" height="2" fill="#F43F5E" />
-            <rect x="13" y="15" width="4" height="3" fill="#FFFFFF" />
-            <rect x="15" y="16" width="2" height="2" fill="#FACC15" />
-            <rect x="11" y="19" width="8" height="2" fill="#18122B" />
-          </g>
-        );
+        return { body: '#6D28D9', shade: '#4C1D95', accent: '#A78BFA', eye: '#FACC15' };
       case 'procrastinacao':
-        return (
-          <g>
-            <rect x="6" y="5" width="16" height="18" fill="#18151E" />
-            <rect x="7" y="6" width="14" height="14" fill="#334155" />
-            <rect x="8" y="7" width="11" height="11" fill="#475569" />
-            <rect x="11" y="9" width="6" height="2" fill="#F59E0B" />
-            <rect x="12" y="11" width="4" height="2" fill="#FDE047" />
-          </g>
-        );
+        return { body: '#475569', shade: '#1E293B', accent: '#94A3B8', eye: '#FDE047' };
       case 'caos_financeiro':
-        return (
-          <g>
-            <rect x="5" y="6" width="19" height="18" fill="#2A0810" />
-            <rect x="6" y="7" width="17" height="15" fill="#9F1239" />
-            <rect x="8" y="8" width="13" height="11" fill="#E11D48" />
-            <rect x="13" y="14" width="9" height="7" fill="#FBBF24" />
-          </g>
-        );
+        return { body: '#BE123C', shade: '#881337', accent: '#FB7185', eye: '#FBBF24' };
       case 'caos_final':
-        return (
-          <g>
-            <rect x="4" y="5" width="22" height="19" fill="#0F0720" />
-            <rect x="6" y="6" width="18" height="17" fill="#2E1065" />
-            <rect x="8" y="8" width="14" height="12" fill="#5B21B6" />
-          </g>
-        );
+        return { body: '#4C1D95', shade: '#2E1065', accent: '#C084FC', eye: '#F43F5E' };
       case 'preguica':
       default:
-        return (
-          <g>
-            <rect x="6" y="5" width="16" height="3" fill="#1B1528" />
-            <rect x="4" y="8" width="20" height="15" fill="#1B1528" />
-            <rect x="7" y="11" width="14" height="11" fill="#7C709C" />
-          </g>
-        );
+        return { body: '#5B21B6', shade: '#3B0764', accent: '#C4B5FD', eye: '#FDE047' };
     }
-  };
+  })();
 
   return (
     <div className="relative flex flex-col items-center">
-      <div
-        className={`relative transition-all duration-100 ${
-          defeated ? 'grayscale opacity-65' : ''
+      <svg
+        viewBox="0 0 56 56"
+        role="img"
+        aria-label={bossName}
+        className={`${sizeClass} ${facing === 'left' ? '-scale-x-100' : ''} ${
+          defeated ? 'grayscale brightness-75' : ''
         }`}
-        style={
-          isHit
-            ? {
-                filter:
-                  'brightness(1.4) sepia(1) hue-rotate(-50deg) saturate(6) drop-shadow(0 0 10px rgba(255,40,65,0.95))',
-              }
-            : {
-                filter:
-                  'drop-shadow(0 3px 0 rgba(0,0,0,0.48)) drop-shadow(0 0 8px rgba(244,63,94,0.25))',
-              }
-        }
       >
-        <svg
-          viewBox="0 0 28 28"
-          shapeRendering="crispEdges"
-          role="img"
-          aria-label={bossName}
-          className={`${sizeClass} pixelated ${
-            facing === 'left' ? '-scale-x-100' : ''
-          }`}
-        >
-          {renderMonsterPixels()}
-        </svg>
-      </div>
-      <div
-        aria-hidden="true"
-        className="-mt-1.5 w-12 sm:w-16 h-2 rounded-full bg-black/55 blur-[1.5px]"
-      />
+        {/* Sombra no chão */}
+        <ellipse cx="28" cy="51.5" rx="18" ry="3.2" fill="#090C12" opacity="0.58" />
+
+        {/* Capa / ombros largos de vilão */}
+        <path
+          d="M11,26 L45,26 L49,47 L38,44 L28,48 L18,44 L7,47 Z"
+          fill={palette.shade}
+          stroke="#0F172A"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+
+        {/* Corpo musculoso do Boss */}
+        <path
+          d="M15,18 C15,11 21,8 28,8 C35,8 41,11 41,18 L43,39 C43,43 37,46 28,46 C19,46 13,43 13,39 Z"
+          fill={isHit ? '#EF4444' : palette.body}
+          stroke="#0F172A"
+          strokeWidth="2"
+        />
+        {/* Sombra lateral no corpo */}
+        <path
+          d="M15,19 C15,13 20,10 25,10 L22,44 C17,43 14,41 14,38 Z"
+          fill={palette.shade}
+          opacity="0.55"
+        />
+        {/* Peitoral / abdômen */}
+        <path
+          d="M21,28 L35,28 L33,40 L23,40 Z"
+          fill={palette.accent}
+          opacity="0.35"
+        />
+
+        {/* Chifres grandes */}
+        <path d="M17,13 Q11,7 13,3 Q18,6 21,10 Z" fill="#F59E0B" stroke="#0F172A" strokeWidth="1.5" />
+        <path d="M39,13 Q45,7 43,3 Q38,6 35,10 Z" fill="#F59E0B" stroke="#0F172A" strokeWidth="1.5" />
+
+        {/* Cara de vilão: sobrancelhas fechadas, olhos ferozes e presas */}
+        <path d="M19,17 L26,19.5" stroke="#0F172A" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M37,17 L30,19.5" stroke="#0F172A" strokeWidth="2.2" strokeLinecap="round" />
+        <polygon points="20,19.5 25.5,20.8 24.5,23 19.5,22" fill="#FFFFFF" />
+        <polygon points="36,19.5 30.5,20.8 31.5,23 36.5,22" fill="#FFFFFF" />
+        <circle cx="23.2" cy="21.3" r="1.2" fill={palette.eye} />
+        <circle cx="32.8" cy="21.3" r="1.2" fill={palette.eye} />
+
+        {/* Sorriso maligno com presas */}
+        <path
+          d="M21,26 Q28,29.5 35,26 L34,29 Q28,31.5 22,29 Z"
+          fill="#0F172A"
+        />
+        <polygon points="22.5,26.6 24.2,26.9 23.3,29.2" fill="#FFFFFF" />
+        <polygon points="33.5,26.6 31.8,26.9 32.7,29.2" fill="#FFFFFF" />
+      </svg>
     </div>
   );
 };
 
 const MINION_PALETTES = [
-  { primary: '#64748B', secondary: '#94A3B8', highlight: '#CBD5E1', eye: '#FDE047' },
-  { primary: '#0284C7', secondary: '#38BDF8', highlight: '#BAE6FD', eye: '#FDE047' },
-  { primary: '#16A34A', secondary: '#4ADE80', highlight: '#BBF7D0', eye: '#FACC15' },
-  { primary: '#CA8A04', secondary: '#FACC15', highlight: '#FEF08A', eye: '#EF4444' },
+  { body: '#64748B', shade: '#334155', accent: '#94A3B8', eye: '#FDE047', horn: '#CBD5E1' },
+  { body: '#0284C7', shade: '#075985', accent: '#38BDF8', eye: '#FDE047', horn: '#BAE6FD' },
+  { body: '#16A34A', shade: '#166534', accent: '#4ADE80', eye: '#FACC15', horn: '#BBF7D0' },
+  { body: '#CA8A04', shade: '#854D0E', accent: '#FACC15', eye: '#EF4444', horn: '#FEF08A' },
 ];
 
 export const PixelMinionSprite: React.FC<{
@@ -403,119 +730,77 @@ export const PixelMinionSprite: React.FC<{
 
   return (
     <div className="relative flex flex-col items-center">
-      <div
-        className={`relative transition-all duration-100 ${
-          defeated ? 'grayscale opacity-45' : ''
+      <svg
+        viewBox="0 0 44 44"
+        role="img"
+        aria-label={label ?? 'Inimigo'}
+        className={`w-11 h-11 sm:w-12 sm:h-12 -scale-x-100 ${
+          defeated ? 'grayscale brightness-75' : ''
         }`}
-        style={
-          isHit
-            ? {
-                filter:
-                  'brightness(1.4) sepia(1) hue-rotate(-50deg) saturate(6) drop-shadow(0 0 7px rgba(255,40,65,0.95))',
-              }
-            : { filter: 'drop-shadow(0 2px 0 rgba(0,0,0,0.45))' }
-        }
       >
-        <svg
-          viewBox="0 0 18 18"
-          shapeRendering="crispEdges"
-          role="img"
-          aria-label={label ?? `Inimigo`}
-          className="w-8 h-8 sm:w-9 sm:h-9 pixelated -scale-x-100"
-        >
-          <g>
-            <rect x="4" y="3" width="10" height="11" fill="#140E26" />
-            <rect x="5" y="4" width="8" height="9" fill={palette.primary} />
-            <rect x="3" y="7" width="12" height="4" fill={palette.secondary} />
-            <rect x="8" y="7" width="2" height="2" fill="#FFFFFF" />
-            <rect x="9" y="7" width="1" height="2" fill={palette.eye} />
-          </g>
-        </svg>
-      </div>
-      <div
-        aria-hidden="true"
-        className="-mt-1 w-7 sm:w-8 h-1.5 rounded-full bg-black/50 blur-[1px]"
-      />
-    </div>
-  );
-};
+        {/* Sombra no chão */}
+        <ellipse cx="22" cy="40.5" rx="13" ry="2.5" fill="#090C12" opacity="0.52" />
 
-export const PixelHeroSprite: React.FC<{
-  avatarUrl?: string;
-  userName: string;
-  characterClass: CharacterClass;
-  isAttacking: boolean;
-  isRunning?: boolean;
-  facing?: 'left' | 'right';
-}> = ({
-  userName,
-  isAttacking,
-  isRunning = false,
-  facing = 'right',
-}) => {
-  return (
-    <div className="relative flex flex-col items-center">
-      {isRunning && (
-        <motion.div
-          animate={{ opacity: [0.2, 0.9, 0.2], x: [-6, -14, -20] }}
-          transition={{ duration: 0.28, repeat: Infinity }}
-          className="pointer-events-none absolute bottom-1.5 -left-2 flex gap-0.5"
-          aria-hidden="true"
-        >
-          <span className="w-2 h-2 rounded-full bg-white/75" />
-          <span className="w-1.5 h-1.5 rounded-full bg-white/55 mt-0.5" />
-        </motion.div>
-      )}
+        {/* Perninhas firmes de vilão */}
+        <rect x="13" y="32" width="5" height="6.5" rx="2" fill={palette.shade} stroke="#0F172A" strokeWidth="1.5" />
+        <rect x="26" y="32" width="5" height="6.5" rx="2" fill={palette.shade} stroke="#0F172A" strokeWidth="1.5" />
 
-      <div
-        className="relative"
-        style={{
-          filter:
-            'drop-shadow(0 3px 0 rgba(0,0,0,0.48)) drop-shadow(0 0 6px rgba(96,165,250,0.22))',
-        }}
-      >
-        <svg
-          viewBox="0 0 24 24"
-          shapeRendering="crispEdges"
-          role="img"
-          aria-label={`Sprite pixel art de ${userName}`}
-          className={`w-14 h-14 sm:w-20 sm:h-20 pixelated overflow-visible ${
-            facing === 'right' ? '-scale-x-100' : ''
-          }`}
-        >
-          {/* ATLETA VISUAL: Camiseta preta sem estampa, short preto, tênis branco, luvas de boxe vermelhas, cabelo curto */}
-          {/* Cabelo curto */}
-          <rect x="8" y="2" width="8" height="3" fill="#1E1B4B" />
-          {/* Rosto */}
-          <rect x="7" y="5" width="10" height="5" fill="#F4C7A1" />
-          <rect x="9" y="6" width="1" height="2" fill="#111827" />
-          <rect x="13" y="6" width="1" height="2" fill="#111827" />
-          {/* Camiseta preta sem estampa */}
-          <rect x="7" y="10" width="10" height="6" fill="#18181B" />
-          {/* Luvas de boxe vermelhas */}
-          <motion.g
-            animate={
-              isAttacking
-                ? { x: [0, 8, 2, 0], rotate: [0, -15, 0] }
-                : { x: 0, rotate: 0 }
-            }
-            transition={{ duration: 0.28 }}
-          >
-            <rect x="4" y="11" width="4" height="4" fill="#DC2626" />
-            <rect x="16" y="11" width="4" height="4" fill="#DC2626" />
-          </motion.g>
-          {/* Short preto */}
-          <rect x="8" y="16" width="8" height="3" fill="#09090B" />
-          {/* Tênis branco */}
-          <rect x="8" y="19" width="3" height="2" fill="#FFFFFF" />
-          <rect x="13" y="19" width="3" height="2" fill="#FFFFFF" />
-        </svg>
-      </div>
+        {/* Braço traseiro com garra */}
+        <path
+          d="M11,22 L6.5,25.5 L9,29 L13,26 Z"
+          fill={palette.shade}
+          stroke="#0F172A"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
 
-      <div
-        aria-hidden="true"
-        className="-mt-1.5 w-14 sm:w-16 h-2.5 rounded-full bg-black/55 blur-[1.5px]"
-      />
+        {/* Orelhas / chifres pontudos de vilão */}
+        <polygon points="12,15 7,8 16,11" fill={palette.horn} stroke="#0F172A" strokeWidth="1.4" strokeLinejoin="round" />
+        <polygon points="32,15 37,8 28,11" fill={palette.horn} stroke="#0F172A" strokeWidth="1.4" strokeLinejoin="round" />
+
+        {/* Tronco / cabeça orgânica (NÃO quadrado) */}
+        <path
+          d="M11,17 C11,11 16,8.5 22,8.5 C28,8.5 33,11 33,17 L34,29 C34,33.5 29,36 22,36 C15,36 10,33.5 10,29 Z"
+          fill={isHit ? '#EF4444' : palette.body}
+          stroke="#0F172A"
+          strokeWidth="1.7"
+        />
+
+        {/* Sombra lateral do corpo do vilão */}
+        <path
+          d="M11,18 C11,13 14.5,10 19,9.5 L17,34.5 C13,33.5 10.5,31.5 10.5,28.5 Z"
+          fill={palette.shade}
+          opacity="0.55"
+        />
+
+        {/* Barriga / detalhe frontal */}
+        <ellipse cx="22.5" cy="28" rx="6.5" ry="4.8" fill={palette.accent} opacity="0.42" />
+
+        {/* Rosto de vilão: sobrancelhas fechadas + olhos malvados + boca com presas */}
+        <path d="M14.5,15 L20.5,17.2" stroke="#0F172A" strokeWidth="1.9" strokeLinecap="round" />
+        <path d="M29.5,15 L23.5,17.2" stroke="#0F172A" strokeWidth="1.9" strokeLinecap="round" />
+
+        <polygon points="15,17.2 20.2,18.2 19.5,20.5 15,19.8" fill="#FFFFFF" />
+        <polygon points="29,17.2 23.8,18.2 24.5,20.5 29,19.8" fill="#FFFFFF" />
+        <circle cx="18.1" cy="18.9" r="1.05" fill="#0F172A" />
+        <circle cx="25.9" cy="18.9" r="1.05" fill="#0F172A" />
+        <circle cx="18.3" cy="18.7" r="0.45" fill={palette.eye} />
+        <circle cx="26.1" cy="18.7" r="0.45" fill={palette.eye} />
+
+        {/* Expressão de vilão: sorriso maléfico com presas */}
+        <path d="M16.5,22.8 Q22,25.5 27.5,22.8 L26.5,25 Q22,26.8 17.5,25 Z" fill="#0F172A" />
+        <polygon points="17.8,23.2 19.2,23.5 18.4,25.2" fill="#FFFFFF" />
+        <polygon points="26.2,23.2 24.8,23.5 25.6,25.2" fill="#FFFFFF" />
+
+        {/* Braço dianteiro em guarda ofensiva */}
+        <path
+          d="M32,22 L37.5,24.5 L35.5,28 L31,26 Z"
+          fill={palette.body}
+          stroke="#0F172A"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+      </svg>
     </div>
   );
 };
@@ -523,87 +808,145 @@ export const PixelHeroSprite: React.FC<{
 function getTargetAnchor(targetId: RpgTargetId): { leftPct: number; topPct: number } {
   switch (targetId) {
     case 'minion2':
-      return { leftPct: 83, topPct: 31 };
+      return { leftPct: 82, topPct: 33 };
     case 'minion3':
-      return { leftPct: 83, topPct: 73 };
+      return { leftPct: 82, topPct: 73 };
     case 'boss':
-      return { leftPct: 79, topPct: 52 };
+      return { leftPct: 78, topPct: 54 };
     case 'minion1':
     default:
-      return { leftPct: 68, topPct: 52 };
+      return { leftPct: 67, topPct: 54 };
   }
 }
-
-const COIN_RAIN_DROPS = [
-  { dx: -22, delay: 0.0, size: 11 },
-  { dx: 12, delay: 0.04, size: 12 },
-  { dx: -8, delay: 0.08, size: 10 },
-  { dx: 24, delay: 0.11, size: 11 },
-  { dx: -16, delay: 0.14, size: 12 },
-  { dx: 4, delay: 0.17, size: 11 },
-  { dx: 18, delay: 0.21, size: 10 },
-  { dx: -26, delay: 0.24, size: 11 },
-  { dx: 8, delay: 0.27, size: 12 },
-  { dx: -4, delay: 0.3, size: 11 },
-] as const;
 
 export const ClassAttackEffectOverlay: React.FC<{
   attackId: string;
   characterClass: CharacterClass;
   targetId: RpgTargetId;
   skillName?: string;
-}> = ({ attackId, targetId, skillName }) => {
+  skillId?: AtletaSkillId | null;
+}> = ({ attackId, characterClass, targetId, skillId }) => {
   const { leftPct, topPct } = getTargetAnchor(targetId);
 
+  if (characterClass !== 'Atleta') {
+    const color =
+      characterClass === 'Empreendedor'
+        ? '#FACC15'
+        : characterClass === 'Estudioso'
+        ? '#A855F7'
+        : '#3B82F6';
+    return (
+      <div
+        key={`fx-${attackId}`}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
+      >
+        <motion.div
+          initial={{ scale: 0.4, opacity: 0 }}
+          animate={{ scale: [0.5, 1.2, 1], opacity: [0, 1, 0] }}
+          transition={{ duration: 0.55 }}
+          style={{ left: `${leftPct}%`, top: `${topPct}%`, borderColor: color }}
+          className="absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full border-4"
+        />
+      </div>
+    );
+  }
+
+  if (skillId === 'sprint') {
+    return (
+      <div
+        key={`fx-${attackId}`}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
+      >
+        {[34, 52, 68].map((topVal, idx) => (
+          <motion.div
+            key={idx}
+            initial={{ x: '-30%', opacity: 0 }}
+            animate={{ x: ['-30%', '115%'], opacity: [0, 0.9, 0] }}
+            transition={{ duration: 0.48, delay: idx * 0.06, ease: 'easeOut' }}
+            style={{ top: `${topVal}%` }}
+            className="absolute left-0 w-1/2 h-[3px] rounded-full bg-sky-300"
+          />
+        ))}
+        <motion.div
+          initial={{ scale: 0.4, opacity: 0 }}
+          animate={{ scale: [0.5, 1.2, 1], opacity: [0, 1, 0] }}
+          transition={{ duration: 0.45, delay: 0.25 }}
+          style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+          className="absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full border-[3px] border-sky-300"
+        />
+      </div>
+    );
+  }
+
+  if (skillId === 'joelhada_voadora') {
+    return (
+      <div
+        key={`fx-${attackId}`}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
+      >
+        <motion.div
+          initial={{ scale: 0.4, opacity: 0 }}
+          animate={{ scale: [0.4, 1.3, 1], opacity: [0, 1, 0] }}
+          transition={{ duration: 0.42, delay: 0.36 }}
+          style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+          className="absolute -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border-4 border-orange-400"
+        />
+      </div>
+    );
+  }
+
+  if (skillId === 'martelo_duplo') {
+    return (
+      <div
+        key={`fx-${attackId}`}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
+      >
+        <motion.div
+          initial={{ scale: 0.3, opacity: 0 }}
+          animate={{ scale: [0.3, 1.6, 1.8], opacity: [0, 1, 0] }}
+          transition={{ duration: 0.45, delay: 0.4 }}
+          style={{ left: `${leftPct}%`, top: `${Math.min(84, topPct + 8)}%` }}
+          className="absolute -translate-x-1/2 -translate-y-1/2 w-20 h-8 rounded-full border-[3px] border-red-400 bg-orange-400/25"
+        />
+      </div>
+    );
+  }
+
+  // Soco Relâmpago — raio 2D flat limpo da luva até o alvo
   return (
     <div
       key={`fx-${attackId}`}
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
     >
-      <motion.div
-        initial={{ scaleX: 0, opacity: 0.95 }}
-        animate={{ scaleX: [0, 1, 0.2], opacity: [0.95, 1, 0] }}
-        transition={{ duration: 0.42, ease: 'easeOut' }}
-        style={{
-          left: '22%',
-          top: `${topPct}%`,
-          width: `${Math.max(30, leftPct - 24)}%`,
-          transformOrigin: 'left center',
-        }}
-        className="absolute -translate-y-1/2 h-2 rounded-full bg-gradient-to-r from-cyan-400 via-yellow-300 to-white shadow-[0_0_16px_rgba(34,211,238,0.95)]"
-      />
-
-      <motion.div
-        initial={{ scale: 0.45, opacity: 0 }}
-        animate={{ scale: [0.5, 1.25, 1], opacity: [0, 1, 1, 0] }}
-        transition={{ duration: 0.56, ease: 'easeOut' }}
-        style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-        className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+      <motion.svg
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: [0, 1, 1, 0] }}
+        transition={{ duration: 0.55, delay: 0.12 }}
+        className="absolute inset-0 w-full h-full"
       >
-        <svg
-          viewBox="0 0 48 48"
-          shapeRendering="crispEdges"
-          className="w-20 h-20 sm:w-24 sm:h-24 drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]"
-        >
-          <polygon points="27,2 17,19 24,19 16,35 32,16 25,16" fill="#FDE047" />
-          <polygon points="26,5 19,18 25,18 19,31 29,17 24,17" fill="#FFFFFF" />
-          <circle
-            cx="24"
-            cy="24"
-            r="14"
-            fill="none"
-            stroke="#38BDF8"
-            strokeWidth="2.5"
-            strokeDasharray="6 4"
-          />
-        </svg>
-        {skillName && (
-          <span className="font-pixel text-[10px] text-[#FFE135] pixel-outline-thick whitespace-nowrap mt-1">
-            {skillName}
-          </span>
-        )}
-      </motion.div>
+        <polyline
+          points={`29,56 44,48 50,58 ${Math.round((29 + leftPct) / 2)},47 ${leftPct},${topPct}`}
+          fill="none"
+          stroke="#FACC15"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </motion.svg>
+      <motion.div
+        initial={{ scale: 0.4, opacity: 0 }}
+        animate={{ scale: [0.5, 1.2, 1], opacity: [0, 1, 0] }}
+        transition={{ duration: 0.45, delay: 0.18 }}
+        style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+        className="absolute -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full border-[3px] border-yellow-300"
+      />
     </div>
   );
 };

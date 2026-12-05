@@ -108,6 +108,8 @@ function AppContent() {
     dismissClassLevelUpCelebration,
     routineMasterUnlockedAt,
     buyShopItem,
+    buyGlove,
+    equipGlove,
     useRpgPotion,
     equipCosmetic,
     equipTitle,
@@ -148,6 +150,7 @@ function AppContent() {
     dismissBossOutcome,
     dismissLastRpgAttack,
     executeRpgAttack,
+    retryCurrentRpgWave,
     resolveOpeningEnemyTurn,
     bossHit,
     loadDemoData,
@@ -334,6 +337,7 @@ function AppContent() {
                   bossHit={bossHit}
                   onToggleTask={toggleTaskCompletion}
                   onExecuteAttack={executeRpgAttack}
+                  onRetryBattle={retryCurrentRpgWave}
                   onResolveOpeningEnemyTurn={resolveOpeningEnemyTurn}
                   onUsePotion={useRpgPotion}
                   onDepositToGoal={depositToGoal}
@@ -525,6 +529,8 @@ function AppContent() {
         onClose={() => setIsShopOpen(false)}
         user={activeUser}
         onBuyItem={buyShopItem}
+        onBuyGlove={buyGlove}
+        onEquipGlove={equipGlove}
         onEquipCosmetic={equipCosmetic}
         onUsePotion={useRpgPotion}
       />
